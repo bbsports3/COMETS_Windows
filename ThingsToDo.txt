@@ -1,0 +1,10 @@
+Things for COMETS:
+
+
+
+
+
+
+
+cd "C:\Users\bbspo\OneDrive\Desktop\Astro Photograph\COMETS_Windows"
+.\.venv\Scripts\Activate.ps1

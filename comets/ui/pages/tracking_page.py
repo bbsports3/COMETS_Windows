@@ -1,0 +1,812 @@
+
+import math
+
+import cv2
+import numpy as np
+
+from PySide6.QtCore import Qt, QTimer, Signal, QPointF, QRectF
+from PySide6.QtCore import Qt, QTimer, Signal, QPointF, QRectF, QThread
+from comets.services.tracking_worker import TrackingWorker
+from PySide6.QtGui import (
+    QPixmap,
+    QImage,
+    QPainter,
+    QColor,
+    QPen,
+    QBrush,
+)
+from PySide6.QtWidgets import (
+    QWidget,
+    QVBoxLayout,
+    QLabel,
+    QPushButton,
+    QHBoxLayout,
+    QGridLayout,
+)
+
+from comets.config.settings import AppSettings
+from comets.core.models import ConnectionState
+from comets.services.camera_service import CameraService
+from comets.services.telescope_service import TelescopeService
+from comets.services.tracking_service import TrackingService
+from comets.services.connection_manager import (
+    ConnectionMode,
+    ConnectionSettings,
+    resolve_connection,
+)
+
+
+class VideoLabel(QLabel):
+    clicked = Signal(int, int)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit(
+                int(event.position().x()),
+                int(event.position().y()),
+            )
+        super().mousePressEvent(event)
+
+
+class VirtualJoystick(QWidget):
+    direction_changed = Signal(str)
+    released = Signal()
+
+    DIRECTIONS = (
+        (0, "right"),
+        (45, "up_right"),
+        (90, "up"),
+        (135, "up_left"),
+        (180, "left"),
+        (-135, "down_left"),
+        (-90, "down"),
+        (-45, "down_right"),
+    )
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        self.setFixedSize(170, 170)
+        self.setMouseTracking(True)
+        self.setAttribute(
+            Qt.WidgetAttribute.WA_AcceptTouchEvents,
+            True,
+        )
+
+        self._pressed = False
+        self._direction = None
+        self._knob_position = QPointF(85, 85)
+
+        self.setEnabled(False)
+
+    def _direction_from_position(self, position):
+        center = QPointF(85, 85)
+
+        dx = position.x() - center.x()
+        dy = center.y() - position.y()
+
+        distance = math.hypot(dx, dy)
+
+        if distance < 18:
+            return None, center
+
+        maximum_radius = 52
+
+        if distance > maximum_radius:
+            scale = maximum_radius / distance
+            dx *= scale
+            dy *= scale
+
+        angle = math.degrees(math.atan2(dy, dx))
+
+        nearest = min(
+            self.DIRECTIONS,
+            key=lambda item: abs(
+                ((angle - item[0] + 180) % 360) - 180
+            ),
+        )
+
+        direction = nearest[1]
+
+        knob = QPointF(
+            85 + dx,
+            85 - dy,
+        )
+
+        return direction, knob
+
+    def _update_position(self, position):
+        if not self._pressed:
+            return
+
+        direction, knob = self._direction_from_position(position)
+
+        self._knob_position = knob
+
+        if direction != self._direction:
+            self._direction = direction
+
+            if direction is not None:
+                self.direction_changed.emit(direction)
+            else:
+                self.released.emit()
+
+        self.update()
+
+    def mousePressEvent(self, event):
+        if not self.isEnabled():
+            return
+
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._pressed = True
+            self._update_position(event.position())
+
+    def mouseMoveEvent(self, event):
+        if self._pressed:
+            self._update_position(event.position())
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.release_joystick()
+
+    def release_joystick(self):
+        was_active = self._pressed or self._direction is not None
+
+        self._pressed = False
+        self._direction = None
+        self._knob_position = QPointF(85, 85)
+
+        self.update()
+
+        if was_active:
+            self.released.emit()
+
+    def focusOutEvent(self, event):
+        self.release_joystick()
+        super().focusOutEvent(event)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        center = QPointF(85, 85)
+
+        painter.setPen(QPen(QColor("#607080"), 2))
+        painter.setBrush(QBrush(QColor("#18232d")))
+        painter.drawEllipse(center, 78, 78)
+
+        painter.setPen(QPen(QColor("#405361"), 1))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(center, 54, 54)
+
+        painter.setPen(QPen(QColor("#526674"), 1))
+
+        for angle in range(0, 360, 45):
+            radians = math.radians(angle)
+
+            x1 = 85 + math.cos(radians) * 60
+            y1 = 85 - math.sin(radians) * 60
+
+            x2 = 85 + math.cos(radians) * 69
+            y2 = 85 - math.sin(radians) * 69
+
+            painter.drawLine(QPointF(x1, y1), QPointF(x2, y2))
+
+        knob_color = (
+            QColor("#42c9e8")
+            if self._pressed
+            else QColor("#8295a3")
+        )
+
+        painter.setPen(QPen(QColor("#d9e7ee"), 2))
+        painter.setBrush(QBrush(knob_color))
+        painter.drawEllipse(self._knob_position, 21, 21)
+
+        painter.end()
+
+
+class TrackingPage(QWidget):
+    select_target_requested = Signal(int, int)
+    stop_tracking_requested = Signal()
+    def __init__(
+        self,
+        settings: AppSettings,
+        camera: CameraService,
+        telescope: TelescopeService,
+        tracking: TrackingService,
+    ):
+        super().__init__()
+
+        self.settings = settings
+        self.camera = camera
+        self.telescope = telescope
+        self.tracking = tracking
+        self._tracking_result = None
+
+        self._tracking_thread = QThread(self)
+        self._tracking_worker = TrackingWorker(tracking)
+        self._tracking_worker.moveToThread(self._tracking_thread)
+
+        self._tracking_thread.started.connect(
+            self._tracking_worker.start
+        )
+
+        self.select_target_requested.connect(
+            self._tracking_worker.select_target
+        )
+        self.stop_tracking_requested.connect(
+            self._tracking_worker.stop_tracking
+        )
+
+        self._tracking_worker.result_ready.connect(
+            self._on_tracking_result
+        )
+        self._tracking_worker.selection_finished.connect(
+            self._on_selection_finished
+        )
+
+        self._tracking_thread.start()
+
+        self._wide_image = None
+        self._tele_image = None
+        self._wide_bgr = None
+        self._pending_camera_start = False
+        self._pending_host = None
+        self._active_direction = None
+
+        # Limit wide-camera display refreshes to 20 FPS.
+        self._display_timer = QTimer(self)
+        self._display_timer.setInterval(50)
+        self._display_timer.timeout.connect(
+            self._refresh_wide_display
+        )
+        self._display_timer.start()
+
+        self._motor_timer = QTimer(self)
+        self._motor_timer.setInterval(100)
+        self._motor_timer.timeout.connect(self._repeat_motor_command)
+
+        layout = QVBoxLayout(self)
+
+        title = QLabel("TRACKING")
+        title.setObjectName("PageTitle")
+        layout.addWidget(title)
+
+        self.video_container = QWidget()
+        self.video_container.setMinimumHeight(360)
+        self.video_container.setMinimumWidth(480)
+
+        video_layout = QGridLayout(self.video_container)
+        video_layout.setContentsMargins(0, 0, 0, 0)
+        video_layout.setSpacing(0)
+
+        self.view = VideoLabel(
+            "WIDE CAMERA\n\nPress START LIVE to connect"
+        )
+        self.view.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.view.setMinimumHeight(360)
+        self.view.setMinimumWidth(480)
+        self.view.setObjectName("VideoPlaceholder")
+        self.view.setScaledContents(False)
+        self.view.clicked.connect(self.select_target_at_display_position)
+
+        video_layout.addWidget(self.view, 0, 0)
+
+        self.tele_view = QLabel("TELEPHOTO\nWaiting for feed...")
+        self.tele_view.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.tele_view.setFixedSize(280, 158)
+        self.tele_view.setStyleSheet(
+            "background-color: #101820;"
+            "color: white;"
+            "border: 2px solid #42c9e8;"
+            "border-radius: 6px;"
+            "font-weight: bold;"
+        )
+        self.tele_view.hide()
+
+        video_layout.addWidget(
+            self.tele_view,
+            0,
+            0,
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom,
+        )
+
+        layout.addWidget(self.video_container, 1)
+
+        joystick_row = QHBoxLayout()
+
+        joystick_label = QLabel("TELESCOPE\nMOVEMENT")
+        joystick_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        joystick_label.setStyleSheet(
+            "font-weight: bold;color: #aab8c2;"
+        )
+
+        joystick_row.addWidget(joystick_label)
+        joystick_row.addStretch(1)
+
+        self.joystick = VirtualJoystick()
+        self.joystick.direction_changed.connect(
+            self._on_joystick_direction
+        )
+        self.joystick.released.connect(self._on_joystick_released)
+
+        joystick_row.addWidget(self.joystick)
+        joystick_row.addStretch(1)
+
+        layout.addLayout(joystick_row)
+
+        self.stream_status = QLabel("Camera idle")
+        self.stream_status.setWordWrap(True)
+        layout.addWidget(self.stream_status)
+
+        row = QHBoxLayout()
+
+        self.start_button = QPushButton("START LIVE")
+        self.start_button.setMinimumHeight(52)
+        self.start_button.setObjectName("ActionButton")
+        self.start_button.clicked.connect(self.start_camera)
+        row.addWidget(self.start_button)
+
+        self.stop_button = QPushButton("STOP CAMERA")
+        self.stop_button.setMinimumHeight(52)
+        self.stop_button.clicked.connect(self.stop_camera)
+        self.stop_button.setEnabled(False)
+        row.addWidget(self.stop_button)
+
+        self.select_button = QPushButton("SELECT TARGET")
+        self.select_button.setMinimumHeight(52)
+        self.select_button.setObjectName("ActionButton")
+        self.select_button.setEnabled(False)
+        self.select_button.clicked.connect(self._select_target_prompt)
+        row.addWidget(self.select_button)
+
+        self.auto_button = QPushButton("AUTO CENTER")
+        self.auto_button.setMinimumHeight(52)
+        self.auto_button.setObjectName("ActionButton")
+        self.auto_button.setEnabled(False)
+        row.addWidget(self.auto_button)
+
+        self.record_button = QPushButton("RECORD")
+        self.record_button.setMinimumHeight(52)
+        self.record_button.setObjectName("ActionButton")
+        self.record_button.setEnabled(False)
+        row.addWidget(self.record_button)
+
+        layout.addLayout(row)
+
+        self.tracking_status = QLabel(
+            "Start the live camera, then click a target in the wide image."
+        )
+        self.tracking_status.setWordWrap(True)
+        layout.addWidget(self.tracking_status)
+
+        self.camera.frame_ready.connect(self.show_frame)
+        self.camera.tele_frame_ready.connect(self.show_tele_frame)
+        self.camera.status_changed.connect(self.set_stream_status)
+
+        self.telescope.status_changed.connect(self._on_telescope_status)
+
+    def _on_joystick_direction(self, direction):
+        if not self.stop_button.isEnabled():
+            self._on_joystick_released()
+            return
+
+        if not self.telescope.is_connected():
+            self._on_joystick_released()
+            return
+
+        self._active_direction = direction
+
+        if self.telescope.move(direction):
+            self._motor_timer.start()
+        else:
+            self._motor_timer.stop()
+            self._active_direction = None
+
+    def _repeat_motor_command(self):
+        if self._active_direction is None:
+            self._motor_timer.stop()
+            return
+
+        if not self.stop_button.isEnabled():
+            self._on_joystick_released()
+            return
+
+        if not self.telescope.is_connected():
+            self._on_joystick_released()
+            return
+
+        if not self.telescope.move(self._active_direction):
+            self._on_joystick_released()
+
+    def _on_joystick_released(self):
+        self._motor_timer.stop()
+        self._active_direction = None
+
+        if self.telescope.is_connected():
+            self.telescope.stop_motor()
+
+    def start_camera(self):
+        if (
+            self.camera._wide_worker is not None
+            and self.camera._wide_worker.isRunning()
+        ):
+            self.set_stream_status("Camera is already running.")
+            return
+
+        self.start_button.setEnabled(False)
+        self.stream_status.setText(
+            "Checking DWARF Mini network connection..."
+        )
+
+        mode_map = {
+            "auto": ConnectionMode.AUTO,
+            "home": ConnectionMode.STA,
+            "hotspot": ConnectionMode.AP,
+        }
+
+        preferred = mode_map.get(self.settings.active_network)
+
+        if preferred is None:
+            self.set_stream_status("Invalid preferred connection setting.")
+            self.start_button.setEnabled(True)
+            return
+
+        try:
+            result = resolve_connection(
+                ConnectionSettings(
+                    home_wifi_ip=self.settings.home_dwarf_ip,
+                    hotspot_ip=self.settings.hotspot_dwarf_ip,
+                    preferred_connection=preferred,
+                    timeout_seconds=1.5,
+                )
+            )
+        except (ValueError, OSError) as exc:
+            self.set_stream_status(f"Connection check failed: {exc}")
+            self.start_button.setEnabled(True)
+            return
+
+        if not result.connected or not result.host:
+            self.set_stream_status(result.message)
+            self.start_button.setEnabled(True)
+            return
+
+        self._pending_host = result.host
+        self._pending_camera_start = True
+
+        status = self.telescope.status()
+
+        if status.state == ConnectionState.CONNECTED:
+            self._start_camera_streams(result)
+            return
+
+        if status.state == ConnectionState.CONNECTING:
+            self.stream_status.setText(
+                "Waiting for the DWARF Mini SDK connection..."
+            )
+            return
+
+        self.stream_status.setText(
+            f"{result.message} Connecting to telescope SDK..."
+        )
+
+        if not self.telescope.connect(result.host):
+            self._pending_camera_start = False
+            self.start_button.setEnabled(True)
+            self.set_stream_status(
+                "Could not start the telescope SDK connection."
+            )
+
+    def _start_camera_streams(self, result=None):
+        if not self._pending_camera_start:
+            return
+
+        if result is None:
+            result = self._resolve_pending_connection()
+
+        if result is None:
+            self._pending_camera_start = False
+            self.start_button.setEnabled(True)
+            return
+
+        self._pending_camera_start = False
+
+        self._wide_image = None
+        self._tele_image = None
+        self._wide_bgr = None
+
+        self.view.setText("Connecting to wide camera...")
+        self.view.setPixmap(QPixmap())
+
+        self.tele_view.setText("TELEPHOTO\nConnecting...")
+        self.tele_view.setPixmap(QPixmap())
+        self.tele_view.show()
+
+        self.stream_status.setText(
+            "SDK connected. Opening wide and telephoto cameras..."
+        )
+
+        started = self.camera.start(
+            result.wide_rtsp_url,
+            result.tele_rtsp_url,
+        )
+
+        if started:
+            self.stop_button.setEnabled(True)
+            self.joystick.setEnabled(True)
+        else:
+            self.set_stream_status(
+                "Camera service could not be started."
+            )
+            self.start_button.setEnabled(True)
+            self.tele_view.hide()
+            self.joystick.setEnabled(False)
+
+    def _resolve_pending_connection(self):
+        if not self._pending_host:
+            return None
+
+        return type(
+            "PendingConnection",
+            (),
+            {
+                "connected": True,
+                "host": self._pending_host,
+                "wide_rtsp_url": (
+                    f"rtsp://{self._pending_host}/ch1/stream0"
+                ),
+                "tele_rtsp_url": (
+                    f"rtsp://{self._pending_host}/ch0/stream0"
+                ),
+            },
+        )()
+
+    def _on_telescope_status(self, status):
+        if not self._pending_camera_start:
+            if status.state != ConnectionState.CONNECTED:
+                self.joystick.setEnabled(False)
+                self._on_joystick_released()
+            return
+
+        if status.state == ConnectionState.CONNECTED:
+            self._start_camera_streams()
+
+        elif status.state in (
+            ConnectionState.ERROR,
+            ConnectionState.OFFLINE,
+        ):
+            self._pending_camera_start = False
+            self.start_button.setEnabled(True)
+            self.set_stream_status(
+                f"SDK connection failed: {status.message}"
+            )
+
+    def stop_camera(self):
+        self._pending_camera_start = False
+        self._pending_host = None
+
+        self._on_joystick_released()
+        self.joystick.setEnabled(False)
+
+        self.stop_tracking_requested.emit()
+        self.select_button.setEnabled(False)
+        self.tracking_status.setText("Tracking stopped.")
+
+        self.stop_button.setEnabled(False)
+        self.camera.stop()
+
+        self._wide_image = None
+        self._tele_image = None
+        self._wide_bgr = None
+
+        self.view.setPixmap(QPixmap())
+        self.view.setText(
+            "WIDE CAMERA\n\nPress START LIVE to connect"
+        )
+
+        self.tele_view.setPixmap(QPixmap())
+        self.tele_view.setText("TELEPHOTO\nWaiting for feed...")
+        self.tele_view.hide()
+
+        self.start_button.setEnabled(True)
+
+    def set_stream_status(self, message: str):
+        self.stream_status.setText(message)
+
+        if message == "Camera stopped":
+            self.start_button.setEnabled(True)
+            self.stop_button.setEnabled(False)
+            self.joystick.setEnabled(False)
+            self._on_joystick_released()
+            self.select_button.setEnabled(False)
+            self.stop_tracking_requested.emit()
+
+    def show_frame(self, image: QImage):
+        self._wide_image = image
+
+        width = image.width()
+        height = image.height()
+
+        if width <= 0 or height <= 0:
+            return
+
+        image = image.convertToFormat(
+            QImage.Format.Format_RGB888
+        )
+
+        ptr = image.bits()
+        rgb = np.frombuffer(
+            ptr,
+            dtype=np.uint8,
+            count=image.sizeInBytes(),
+        ).reshape((height, image.bytesPerLine()))[:, :width * 3]
+
+        self._wide_bgr = cv2.cvtColor(
+            rgb.reshape((height, width, 3)),
+            cv2.COLOR_RGB2BGR,
+        )
+
+        # Submit the newest frame to the tracking worker.
+        self._tracking_worker.submit_frame(self._wide_bgr)
+
+        if self.stop_button.isEnabled():
+            self.select_button.setEnabled(True)
+
+    def _on_tracking_result(self, result):
+        self._tracking_result = result
+
+        if result.active:
+            self.tracking_status.setText(
+                f"{result.status} | Confidence: "
+                f"{result.confidence:.0%}"
+            )
+        elif result.lost:
+            self.tracking_status.setText(
+                "Target lost. Select another target."
+            )
+        elif result.status == "Tracking stopped":
+            self.tracking_status.setText("Tracking stopped.")
+
+    def _refresh_wide_display(self):
+        self._update_wide_display(self._tracking_result)
+
+    def _on_selection_finished(self, selected):
+        if selected:
+            self.tracking_status.setText(
+                "Target selected. Tracking..."
+            )
+        else:
+            self.tracking_status.setText(
+                "Target selection failed. Try another point."
+            )
+    def show_tele_frame(self, image: QImage):
+        self._tele_image = image
+        self._update_tele_display()
+
+    def _update_wide_display(self, result=None):
+        if self._wide_image is None:
+            return
+
+        display_image = self._wide_image
+
+        if (
+            result is not None
+            and result.box is not None
+            and (result.active or result.lost)
+        ):
+            display_image = self._draw_tracking_overlay(
+                self._wide_image,
+                result.box,
+                result.status,
+            )
+
+        pixmap = QPixmap.fromImage(display_image)
+
+        self.view.setPixmap(
+            pixmap.scaled(
+                self.view.size(),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
+
+    @staticmethod
+    def _draw_tracking_overlay(image, box, status):
+        result = image.copy()
+
+        painter = QPainter(result)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        x, y, width, height = box
+
+        pen_color = (
+            QColor("#f4c542")
+            if "Searching" in status
+            else QColor("#42e89a")
+        )
+
+        painter.setPen(QPen(pen_color, 3))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        painter.drawRect(
+            QRectF(x, y, width, height)
+        )
+
+        painter.drawEllipse(
+            QPointF(x + width / 2, y + height / 2),
+            4,
+            4,
+        )
+
+        painter.end()
+
+        return result
+
+    def _update_tele_display(self):
+        if self._tele_image is None:
+            return
+
+        pixmap = QPixmap.fromImage(self._tele_image)
+
+        self.tele_view.setPixmap(
+            pixmap.scaled(
+                self.tele_view.size(),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
+
+    def select_target_at_display_position(self, display_x, display_y):
+        if self._wide_image is None or self._wide_bgr is None:
+            return
+
+        if not self.stop_button.isEnabled():
+            return
+
+        image_width = self._wide_image.width()
+        image_height = self._wide_image.height()
+
+        label_width = self.view.width()
+        label_height = self.view.height()
+
+        scale = min(
+            label_width / image_width,
+            label_height / image_height,
+        )
+
+        shown_width = image_width * scale
+        shown_height = image_height * scale
+
+        offset_x = (label_width - shown_width) / 2
+        offset_y = (label_height - shown_height) / 2
+
+        frame_x = int((display_x - offset_x) / scale)
+        frame_y = int((display_y - offset_y) / scale)
+
+        if not (
+            0 <= frame_x < image_width
+            and 0 <= frame_y < image_height
+        ):
+            return
+
+        self.tracking_status.setText("Selecting target...")
+        self.select_target_requested.emit(frame_x, frame_y)
+
+    def _select_target_prompt(self):
+        self.tracking_status.setText(
+            "Click directly on the target in the wide-camera image."
+        )
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._update_wide_display(self._tracking_result)
+        self._update_tele_display()
+
+    def hideEvent(self, event):
+        self._on_joystick_released()
+        super().hideEvent(event)
+
+    def shutdown(self):
+        if self._tracking_thread.isRunning():
+            self._tracking_thread.quit()
+            self._tracking_thread.wait(3000)

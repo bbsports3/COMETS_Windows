@@ -1,0 +1,25 @@
+from dataclasses import dataclass, asdict
+import json
+from pathlib import Path
+
+SETTINGS_FILE = Path.home() / "AppData" / "Roaming" / "DwarfMiniCOMETS" / "settings.json"
+
+@dataclass
+class AppSettings:
+    home_dwarf_ip: str = "192.168.1.181"
+    hotspot_dwarf_ip: str = "192.168.88.1"
+    active_network: str = "auto"
+
+def load_settings(path: Path = SETTINGS_FILE) -> AppSettings:
+    if not path.exists():
+        return AppSettings()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        allowed = AppSettings.__dataclass_fields__.keys()
+        return AppSettings(**{k: v for k, v in data.items() if k in allowed})
+    except (OSError, ValueError, TypeError):
+        return AppSettings()
+
+def save_settings(settings: AppSettings, path: Path = SETTINGS_FILE) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(asdict(settings), indent=2), encoding="utf-8")

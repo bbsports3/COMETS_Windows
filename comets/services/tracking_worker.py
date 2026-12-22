@@ -1,0 +1,83 @@
+
+import threading
+
+from PySide6.QtCore import QObject, QTimer, Signal, Slot
+
+from comets.services.tracking_service import TrackingService
+
+
+class TrackingWorker(QObject):
+    result_ready = Signal(object)
+    selection_finished = Signal(bool)
+    stopped = Signal()
+
+    def __init__(self, tracking: TrackingService):
+        super().__init__()
+
+        self.tracking = tracking
+        self._lock = threading.Lock()
+        self._latest_frame = None
+        self._frame_number = 0
+        self._processed_frame_number = -1
+        self._timer = None
+
+    def submit_frame(self, frame):
+        """Called by the GUI thread; retain only the newest frame."""
+
+        if frame is None:
+            return
+
+        with self._lock:
+            self._latest_frame = frame.copy()
+            self._frame_number += 1
+
+    @Slot()
+    def start(self):
+        self._timer = QTimer(self)
+        self._timer.setInterval(20)
+        self._timer.timeout.connect(self._process_latest_frame)
+        self._timer.start()
+
+    @Slot()
+    def _process_latest_frame(self):
+        with self._lock:
+            if self._latest_frame is None:
+                return
+
+            if self._frame_number == self._processed_frame_number:
+                return
+
+            frame = self._latest_frame
+            frame_number = self._frame_number
+
+        self._processed_frame_number = frame_number
+
+        result = self.tracking.process_frame(frame)
+        self.result_ready.emit(result)
+
+    @Slot(int, int)
+    def select_target(self, x, y):
+        with self._lock:
+            frame = (
+                None
+                if self._latest_frame is None
+                else self._latest_frame.copy()
+            )
+
+        if frame is None:
+            self.selection_finished.emit(False)
+            return
+
+        # Ensure the tracking service has the newest available frame.
+        self.tracking.process_frame(frame)
+
+        selected = self.tracking.start_tracking(x, y)
+
+        self.selection_finished.emit(selected)
+        self.result_ready.emit(self.tracking.result)
+
+    @Slot()
+    def stop_tracking(self):
+        self.tracking.stop_tracking()
+        self.result_ready.emit(self.tracking.result)
+        self.stopped.emit()

@@ -1,0 +1,152 @@
+
+from __future__ import annotations
+
+import time
+
+import cv2
+from PySide6.QtCore import QObject, QThread, Signal
+from PySide6.QtGui import QImage
+
+
+class _StreamWorker(QThread):
+    frame_ready = Signal(QImage)
+    status_changed = Signal(str)
+
+    def __init__(self, url: str, camera_name: str, parent=None):
+        super().__init__(parent)
+        self.url = url
+        self.camera_name = camera_name
+        self._stop_requested = False
+
+    def stop(self):
+        self._stop_requested = True
+
+    def run(self):
+        retry_delay = 1.0
+
+        while not self._stop_requested:
+            self.status_changed.emit(
+                f"Connecting to {self.camera_name} camera..."
+            )
+
+            # Match the original working DWARF tracker initialization.
+            capture = cv2.VideoCapture(self.url, cv2.CAP_FFMPEG)
+
+            if not capture.isOpened():
+                capture.release()
+
+                if self._stop_requested:
+                    break
+
+                self.status_changed.emit(
+                    f"{self.camera_name.capitalize()} camera unavailable. Retrying..."
+                )
+                self._wait_before_retry(retry_delay)
+                continue
+
+            self.status_changed.emit(
+                f"{self.camera_name.capitalize()} camera live"
+            )
+
+            while not self._stop_requested:
+                ok, frame = capture.read()
+
+                if not ok or frame is None:
+                    break
+
+                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                height, width, channels = rgb.shape
+
+                image = QImage(
+                    rgb.data,
+                    width,
+                    height,
+                    channels * width,
+                    QImage.Format.Format_RGB888,
+                ).copy()
+
+                self.frame_ready.emit(image)
+
+            capture.release()
+
+            if not self._stop_requested:
+                self.status_changed.emit(
+                    f"{self.camera_name.capitalize()} stream interrupted. Reconnecting..."
+                )
+                self._wait_before_retry(retry_delay)
+
+        self.status_changed.emit(
+            f"{self.camera_name.capitalize()} camera stopped"
+        )
+
+    def _wait_before_retry(self, seconds: float):
+        deadline = time.monotonic() + seconds
+
+        while not self._stop_requested and time.monotonic() < deadline:
+            time.sleep(0.1)
+
+
+class CameraService(QObject):
+    # Existing wide-camera signal retained for compatibility.
+    frame_ready = Signal(QImage)
+
+    # New independent telephoto signal.
+    tele_frame_ready = Signal(QImage)
+
+    status_changed = Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._wide_worker: _StreamWorker | None = None
+        self._tele_worker: _StreamWorker | None = None
+
+    def start(self, wide_url: str, tele_url: str | None = None) -> bool:
+        if (
+            self._wide_worker is not None
+            and self._wide_worker.isRunning()
+        ):
+            return False
+
+        if not wide_url:
+            self.status_changed.emit("No wide camera URL supplied")
+            return False
+
+        self._wide_worker = _StreamWorker(
+            wide_url,
+            "wide",
+            self,
+        )
+        self._wide_worker.frame_ready.connect(self.frame_ready)
+        self._wide_worker.status_changed.connect(self.status_changed)
+        self._wide_worker.start()
+
+        if tele_url:
+            self._tele_worker = _StreamWorker(
+                tele_url,
+                "telephoto",
+                self,
+            )
+            self._tele_worker.frame_ready.connect(self.tele_frame_ready)
+            self._tele_worker.status_changed.connect(self.status_changed)
+            self._tele_worker.start()
+
+        return True
+
+    def stop(self):
+        workers = (
+            self._wide_worker,
+            self._tele_worker,
+        )
+
+        for worker in workers:
+            if worker is not None and worker.isRunning():
+                worker.stop()
+
+        for worker in workers:
+            if worker is not None and worker.isRunning():
+                worker.wait(7000)
+
+        self._wide_worker = None
+        self._tele_worker = None
+
+        self.status_changed.emit("Camera stopped")

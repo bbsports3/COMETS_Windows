@@ -1,0 +1,489 @@
+
+import numpy as np
+import cv2
+
+from PySide6.QtCore import Qt, QRectF, Signal
+from PySide6.QtGui import QImage, QPainter, QPen, QColor, QFont
+from PySide6.QtWidgets import (
+    QWidget,
+    QVBoxLayout,
+    QLabel,
+    QPushButton,
+    QHBoxLayout,
+)
+
+
+class MosaicView(QWidget):
+    selection_changed = Signal(object)
+
+    def __init__(self):
+        super().__init__()
+        self.image = None
+        self.active = False
+        self.drag_start = None
+        self.drag_end = None
+        self.selection = None
+        self.tiles = []
+
+        self.setMinimumHeight(330)
+        self.setObjectName("VideoPlaceholder")
+        self.setMouseTracking(True)
+
+    def set_image(self, image):
+        self.image = image
+        self.update()
+
+    def clear_selection(self):
+        self.selection = None
+        self.tiles = []
+        self.drag_start = None
+        self.drag_end = None
+        self.update()
+
+    def image_rect(self):
+        if self.image is None or self.image.isNull():
+            return QRectF()
+
+        scale = min(
+            self.width() / self.image.width(),
+            self.height() / self.image.height(),
+        )
+
+        width = self.image.width() * scale
+        height = self.image.height() * scale
+
+        return QRectF(
+            (self.width() - width) / 2,
+            (self.height() - height) / 2,
+            width,
+            height,
+        )
+
+    def map_to_image(self, position):
+        rect = self.image_rect()
+
+        if rect.isEmpty() or not rect.contains(position):
+            return None
+
+        x = (position.x() - rect.left()) / rect.width()
+        y = (position.y() - rect.top()) / rect.height()
+
+        return (
+            max(0, min(self.image.width() - 1, round(x * self.image.width()))),
+            max(0, min(self.image.height() - 1, round(y * self.image.height()))),
+        )
+
+    def mousePressEvent(self, event):
+        if not self.active or event.button() != Qt.MouseButton.LeftButton:
+            return
+
+        point = self.map_to_image(event.position())
+        if point is None:
+            return
+
+        self.drag_start = point
+        self.drag_end = point
+        self.update()
+
+    def mouseMoveEvent(self, event):
+        if self.drag_start is None:
+            return
+
+        point = self.map_to_image(event.position())
+        if point is not None:
+            self.drag_end = point
+
+            x1 = min(self.drag_start[0], point[0])
+            y1 = min(self.drag_start[1], point[1])
+            x2 = max(self.drag_start[0], point[0])
+            y2 = max(self.drag_start[1], point[1])
+
+            self.selection_changed.emit((x1, y1, x2, y2))
+            self.update()
+
+    def mouseReleaseEvent(self, event):
+        if (
+            not self.active
+            or event.button() != Qt.MouseButton.LeftButton
+            or self.drag_start is None
+        ):
+            return
+
+        point = self.map_to_image(event.position())
+        if point is not None:
+            self.drag_end = point
+
+        x1 = min(self.drag_start[0], self.drag_end[0])
+        y1 = min(self.drag_start[1], self.drag_end[1])
+        x2 = max(self.drag_start[0], self.drag_end[0])
+        y2 = max(self.drag_start[1], self.drag_end[1])
+
+        self.drag_start = None
+        self.drag_end = None
+
+        if x2 - x1 >= 35 and y2 - y1 >= 35:
+            self.selection = (x1, y1, x2, y2)
+            self.selection_changed.emit(self.selection)
+
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor(20, 20, 20))
+
+        if self.image is None or self.image.isNull():
+            painter.setPen(Qt.GlobalColor.white)
+            painter.drawText(
+                self.rect(),
+                Qt.AlignmentFlag.AlignCenter,
+                "Start the live camera from TRACK to display the wide view here.",
+            )
+            return
+
+        display_rect = self.image_rect()
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.drawImage(display_rect, self.image)
+
+        selection = self.selection
+
+        if self.drag_start is not None and self.drag_end is not None:
+            x1 = min(self.drag_start[0], self.drag_end[0])
+            y1 = min(self.drag_start[1], self.drag_end[1])
+            x2 = max(self.drag_start[0], self.drag_end[0])
+            y2 = max(self.drag_start[1], self.drag_end[1])
+            selection = (x1, y1, x2, y2)
+
+        if not selection:
+            return
+
+        sx = display_rect.width() / self.image.width()
+        sy = display_rect.height() / self.image.height()
+
+        def screen_point(x, y):
+            return (
+                display_rect.left() + x * sx,
+                display_rect.top() + y * sy,
+            )
+
+        x1, y1, x2, y2 = selection
+        left, top = screen_point(x1, y1)
+        right, bottom = screen_point(x2, y2)
+
+        painter.setPen(QPen(QColor(0, 255, 255), 2))
+        painter.drawRect(QRectF(left, top, right - left, bottom - top))
+
+        for number, cx, cy, tw, th, px, py in self.tiles:
+            tile_left, tile_top = screen_point(cx - tw / 2, cy - th / 2)
+            tile_right, tile_bottom = screen_point(cx + tw / 2, cy + th / 2)
+
+            painter.setPen(QPen(QColor(255, 180, 0), 2))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(
+                QRectF(
+                    tile_left,
+                    tile_top,
+                    tile_right - tile_left,
+                    tile_bottom - tile_top,
+                )
+            )
+
+            center_x, center_y = screen_point(cx, cy)
+            painter.setPen(QPen(QColor(255, 0, 0), 2))
+            painter.setBrush(QColor(255, 0, 0))
+            painter.drawEllipse(
+                int(center_x - 4), int(center_y - 4), 8, 8
+            )
+
+            painter.setFont(QFont("Arial", 9, QFont.Weight.Bold))
+            painter.setPen(QColor(255, 255, 255))
+            painter.fillRect(
+                QRectF(tile_left + 3, tile_top + 3, 25, 17),
+                QColor(25, 25, 25),
+            )
+            painter.drawText(
+                QRectF(tile_left + 3, tile_top + 3, 25, 17),
+                Qt.AlignmentFlag.AlignCenter,
+                f"{number:02d}",
+            )
+
+
+class MosaicPage(QWidget):
+    def __init__(self, camera, telescope, mosaic):
+        super().__init__()
+
+        self.camera = camera
+        self.telescope = telescope
+        self.mosaic = mosaic
+        self.capture_in_progress = False
+        self.sequence_active = False
+        self.next_tile_index = 0
+
+        layout = QVBoxLayout(self)
+
+        title = QLabel("MOSAIC")
+        title.setObjectName("PageTitle")
+        layout.addWidget(title)
+
+        self.view = MosaicView()
+        layout.addWidget(self.view, 1)
+
+        self.status = QLabel("Start a new mosaic, then drag over the wide view.")
+        layout.addWidget(self.status)
+
+        row = QHBoxLayout()
+
+        self.new_button = QPushButton("NEW MOSAIC")
+        self.align_button = QPushButton("ALIGN TILE 01")
+        self.capture_button = QPushButton("CAPTURE")
+        self.cancel_button = QPushButton("CANCEL")
+
+        self.buttons = [
+            self.new_button,
+            self.align_button,
+            self.capture_button,
+            self.cancel_button,
+        ]
+
+        for button in self.buttons:
+            button.setMinimumHeight(50)
+            button.setObjectName("ActionButton")
+            row.addWidget(button)
+
+        self.new_button.clicked.connect(self.start_mosaic)
+        self.cancel_button.clicked.connect(self.cancel_mosaic)
+        self.align_button.clicked.connect(self.align_tile)
+        self.capture_button.clicked.connect(self.capture_current_tile)
+
+        self.align_button.setEnabled(False)
+        self.capture_button.setEnabled(False)
+        self.cancel_button.setEnabled(False)
+
+        layout.addLayout(row)
+
+        self.camera.frame_ready.connect(self.show_frame)
+        self.view.selection_changed.connect(self.plan_selection)
+        self.camera.status_changed.connect(self.handle_camera_status)
+        self.telescope.photo_captured.connect(self.handle_photo_captured)
+        self.telescope.photo_capture_failed.connect(self.handle_photo_capture_failed)
+
+    def handle_camera_status(self, message):
+        if self.mosaic.alignment_state != "SLEW":
+            return
+
+        if (
+            message.startswith("Wide camera unavailable")
+            or message.startswith("Wide stream interrupted")
+            or message.startswith("Wide camera stopped")
+        ):
+            self.telescope.stop_motor()
+            self.sequence_active = False
+            self.mosaic.alignment_state = "FAILED"
+            self.mosaic.alignment_message = "Wide camera lost - alignment stopped"
+            self.align_button.setEnabled(True)
+            self.status.setText(self.mosaic.alignment_message)
+    
+    def handle_photo_captured(self, path):
+        self.capture_in_progress = False
+
+        if not self.sequence_active:
+            self.status.setText(f"Photo saved: {path}")
+            return
+
+        self.next_tile_index += 1
+
+        if self.next_tile_index >= len(self.mosaic.tiles):
+            self.sequence_active = False
+            self.status.setText(
+                f"Mosaic complete! {len(self.mosaic.tiles)} tiles saved."
+            )
+            self.new_button.setEnabled(True)
+            self.cancel_button.setEnabled(False)
+            return
+
+        self.begin_tile_alignment(self.next_tile_index)
+
+    def handle_photo_capture_failed(self, message):
+        self.capture_in_progress = False
+        self.sequence_active = False
+        self.status.setText(f"Capture failed: {message}")
+    
+    def begin_tile_alignment(self, tile_index):
+        if tile_index >= len(self.mosaic.tiles):
+            self.sequence_active = False
+            self.status.setText("Invalid tile index.")
+            return
+
+        frame = getattr(self, "cv_frame", None)
+
+        if frame is None:
+            self.sequence_active = False
+            self.status.setText("Alignment stopped: no camera frame.")
+            return
+
+        if not self.mosaic.begin_alignment(frame, tile_index=tile_index):
+            self.sequence_active = False
+            self.status.setText(
+                f"Tile {tile_index + 1:02d} alignment failed: "
+                f"{self.mosaic.alignment_message}"
+            )
+            return
+
+        self.align_button.setEnabled(False)
+        self.capture_button.setEnabled(False)
+        self.status.setText(
+            f"Aligning tile {tile_index + 1:02d}..."
+        )
+    
+    def align_tile(self):
+        frame = getattr(self, "cv_frame", None)
+
+        if frame is None:
+            self.status.setText("Waiting for live camera frame.")
+            return
+
+        if not self.mosaic.begin_alignment(frame, tile_index=0):
+            self.status.setText(self.mosaic.alignment_message)
+            return
+
+        self.align_button.setEnabled(False)
+        self.status.setText(self.mosaic.alignment_message)
+
+    def request_tile_photo(self):
+        if self.capture_in_progress:
+            return
+
+        self.capture_in_progress = True
+        tile_number = self.next_tile_index + 1
+
+        self.capture_button.setEnabled(False)
+        self.status.setText(f"Capturing tile {tile_number:02d}...")
+
+        if not self.telescope.capture_photo(self.mosaic.output_dir):
+            self.capture_in_progress = False
+            self.sequence_active = False
+            self.status.setText(
+                f"Could not start capture of tile {tile_number:02d}."
+            )
+    
+    def capture_current_tile(self):
+        if self.capture_in_progress:
+            return
+
+        if self.mosaic.alignment_state != "MANUAL_READY":
+            self.status.setText("Align the tile before capturing.")
+            return
+
+        if not self.mosaic.output_dir or not self.mosaic.tiles:
+            self.status.setText("No active mosaic to capture.")
+            return
+
+        self.sequence_active = True
+        self.next_tile_index = 0
+        self.capture_in_progress = True
+
+        self.capture_button.setEnabled(False)
+        self.status.setText("Capturing tile 01...")
+
+        if not self.telescope.capture_photo(self.mosaic.output_dir):
+            self.capture_in_progress = False
+            self.sequence_active = False
+            self.status.setText("Could not start photo capture.")
+    
+    def start_mosaic(self):
+        if not self.mosaic.start_planning():
+            self.status.setText("Could not start mosaic session.")
+            return
+
+        self.view.active = True
+        self.view.clear_selection()
+
+        self.new_button.setEnabled(False)
+        self.align_button.setEnabled(False)
+        self.capture_button.setEnabled(False)
+        self.cancel_button.setEnabled(True)
+
+        self.status.setText(
+            f"Drag to select the mosaic area. Saving to: {self.mosaic.output_dir}"
+        )
+
+    def cancel_mosaic(self):
+        self.sequence_active = False
+        self.capture_in_progress = False
+        self.mosaic.cancel()
+        self.view.active = False
+        self.view.clear_selection()
+
+        self.new_button.setEnabled(True)
+        self.align_button.setEnabled(False)
+        self.capture_button.setEnabled(False)
+        self.cancel_button.setEnabled(False)
+
+        self.status.setText("Mosaic cancelled.")
+
+    def show_frame(self, image):
+        if image.isNull():
+            return
+
+        self.view.set_image(image)
+
+        rgb_image = image.convertToFormat(QImage.Format.Format_RGB888)
+        width = rgb_image.width()
+        height = rgb_image.height()
+        bytes_per_line = rgb_image.bytesPerLine()
+
+        pixels = np.frombuffer(
+            rgb_image.bits(),
+            dtype=np.uint8,
+            count=height * bytes_per_line,
+        ).reshape(height, bytes_per_line)
+
+        rgb = pixels[:, :width * 3].reshape(height, width, 3)
+        self.cv_frame = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+        if self.mosaic.alignment_state == "SLEW":
+            state = self.mosaic.update_alignment(self.cv_frame)
+
+            if state == "MANUAL_READY":
+                tile_number = self.next_tile_index + 1
+                self.align_button.setEnabled(False)
+
+                if self.sequence_active:
+                    self.request_tile_photo()
+                else:
+                    self.status.setText(
+                        f"Tile {tile_number:02d} aligned. Ready to capture."
+                    )
+                    self.capture_button.setEnabled(True)
+
+            elif state == "FAILED":
+                self.sequence_active = False
+                self.capture_in_progress = False
+                self.status.setText(self.mosaic.alignment_message)
+                self.align_button.setEnabled(True)
+                self.capture_button.setEnabled(False)
+
+    def plan_selection(self, rect):
+        if self.view.image is None:
+            return
+
+        frame_shape = (
+            self.view.image.height(),
+            self.view.image.width(),
+            3,
+        )
+
+        tiles, grid = self.mosaic.plan_tiles(rect, frame_shape)
+        covered, within_frame, message = self.mosaic.validate_plan(
+            rect, frame_shape, tiles
+        )
+
+        self.view.tiles = tiles
+        self.view.update()
+
+        self.align_button.setEnabled(covered and within_frame and bool(tiles))
+
+        self.status.setText(
+            f"Selection: {rect[2] - rect[0]} × {rect[3] - rect[1]} px"
+            f" | Grid: {grid[0]} × {grid[1]}"
+            f" | Tiles: {len(tiles)}"
+            f" | {message}"
+        )
