@@ -252,7 +252,7 @@ async function handleCommand(command) {
         }
         await queueCameraOperation("filter", async () => {
             await ensureTeleCameraReady();
-            dwarf.sendCommandNoWait(FILTER_COMMAND, {
+            await dwarf.sendCommandNoWait(FILTER_COMMAND, {
                 paramId: FILTER_PARAM_ID,
                 value
             });
