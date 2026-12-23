@@ -170,8 +170,6 @@ class AutoCenterService:
             self.telescope.stop_motor()
         self.motor_active = False
         self.active_direction = None
-        self.continuous_active = False
-        self.precision_active = False
         self.last_motor_stop = self._clock()
 
     def _send_move(self, direction, strength, now):
