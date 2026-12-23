@@ -2,7 +2,7 @@
 import math
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 import cv2
@@ -46,6 +46,8 @@ class TrackingResult:
     recovery_score: float = 0.0
     lost: bool = False
     recovered: bool = False
+    frame: Optional[np.ndarray] = field(default=None, repr=False, compare=False)
+    display_image: object = field(default=None, repr=False, compare=False)
 
 
 class TrackingService:
@@ -96,12 +98,16 @@ class TrackingService:
         if frame is None or frame.size == 0:
             return self.result
 
-        self.latest_frame = frame.copy()
+        # Frames are immutable after submission; retain the reference to avoid
+        # copying a full-resolution image on every tracking update.
+        self.latest_frame = frame
 
         if not self.tracking:
             return self.result
 
-        return self._update_tracking(frame)
+        result = self._update_tracking(frame)
+        result.frame = frame
+        return result
 
     def start_tracking(self, x: int, y: int) -> bool:
         """Select a target using coordinates in the original camera frame."""
@@ -173,7 +179,8 @@ class TrackingService:
             active=True,
             status=f"Tracking ({method})",
             box=self.last_good_box,
-            confidence=1.0
+            confidence=1.0,
+            frame=frame
         )
 
         print(
@@ -498,9 +505,14 @@ class TrackingService:
 
         new_box = (new_x, new_y, tw, th)
 
-        self.tracker = self.create_tracker()
-        self.tracker.init(frame, new_box)
+        candidate_tracker = self.create_tracker()
+        initialized = candidate_tracker.init(frame, new_box)
 
+        if initialized is False:
+            print("TARGET REACQUISITION FAILED: tracker initialization failed.")
+            return False, None, float(max_score)
+
+        self.tracker = candidate_tracker
         self.last_good_box = new_box
 
         print(
@@ -513,15 +525,41 @@ class TrackingService:
     def _update_tracking(self, frame):
         now = time.monotonic()
 
-        success, box = self.tracker.update(frame)
+        try:
+            success, box = self.tracker.update(frame)
+        except Exception as exc:
+            print(
+                "TRACKING UPDATE ERROR: "
+                f"{type(exc).__name__}: {exc}"
+            )
+            success, box = False, None
 
         appearance_score = -1.0
 
         if success:
-            appearance_score = self._check_target_appearance(
-                frame,
-                box
-            )
+            try:
+                x, y, w, h = [int(v) for v in box]
+                frame_height, frame_width = frame.shape[:2]
+                valid_box = (
+                    w > 0
+                    and h > 0
+                    and x >= 0
+                    and y >= 0
+                    and x + w <= frame_width
+                    and y + h <= frame_height
+                )
+            except (TypeError, ValueError, OverflowError):
+                valid_box = False
+
+            if not valid_box:
+                print("TRACKING UPDATE REJECTED: invalid bounding box.")
+                success = False
+            else:
+                box = (x, y, w, h)
+                appearance_score = self._check_target_appearance(
+                    frame,
+                    box
+                )
 
             raw_confidence = max(
                 0.0,

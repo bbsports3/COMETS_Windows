@@ -11,11 +11,14 @@ class StatusStrip(QFrame):
 
         self.connection = QLabel("OFFLINE")
         self.network = QLabel("DWARF: not connected")
+        self.battery = QLabel("BATTERY: --")
         self.activity = QLabel("READY")
 
         layout.addWidget(self.connection)
         layout.addStretch(1)
         layout.addWidget(self.network)
+        layout.addSpacing(14)
+        layout.addWidget(self.battery)
         layout.addSpacing(18)
         layout.addWidget(self.activity)
 
@@ -34,6 +37,4 @@ class StatusStrip(QFrame):
         self.network.setText(f"DWARF: {host} ({label})")
 
     def set_battery(self, level):
-        self.network.setText(
-            f"{self.network.text()}  |  BATTERY: {level}%"
-        )
+        self.battery.setText(f"BATTERY: {level}%")
