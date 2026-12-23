@@ -63,6 +63,7 @@ class AutoCenterService:
         self._clock = clock or time.monotonic
         self._logger = logger
         self.enabled = False
+        self.moving_target_follow_enabled = True
         self._reset_state()
 
     def _log(self, message):
@@ -313,13 +314,13 @@ class AutoCenterService:
 
         dx, dy = int(round(dx)), int(round(dy))
         now = self._clock()
-        if not self.follow_active:
+        if self.moving_target_follow_enabled and not self.follow_active:
             self._estimate_uncontrolled_target_motion(dx, dy, frame, target_box, now, zoom)
         center_limit = self.AUTO_CONTINUOUS_EXIT_ERROR
         if max(abs(dx), abs(dy)) > center_limit:
             self.follow_probe_completed = False
 
-        if (not self.follow_active and not self.follow_probe_completed
+        if (self.moving_target_follow_enabled and not self.follow_active and not self.follow_probe_completed
                 and not self.motor_active and self.follow_probe_until <= 0.0
                 and abs(dx) <= center_limit and abs(dy) <= center_limit):
             self.idle_motion_samples.clear()
@@ -327,7 +328,7 @@ class AutoCenterService:
             self.follow_probe_until = now + self.AUTO_FOLLOW_PROBE_DURATION
             self._log("AUTO: Holding briefly to measure target motion after gimbal settling.")
 
-        probing = self.follow_probe_until > 0.0
+        probing = self.moving_target_follow_enabled and self.follow_probe_until > 0.0
         if probing and not self.motor_active and now - self.last_motor_stop >= self.AUTO_FOLLOW_IDLE_SETTLE:
             self.idle_motion_samples.append((now, float(dx), float(dy)))
             samples = list(self.idle_motion_samples)
