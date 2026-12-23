@@ -551,20 +551,24 @@ class AutoCenterService:
             self.next_correction = 0.0
 
     def _update_stationary(self, dx, dy, now):
-        threshold_x = self.AUTO_DEADBAND_X if self.x_was_moving else self.AUTO_RESTART_DEADBAND
-        threshold_y = self.AUTO_DEADBAND_Y if self.y_was_moving else self.AUTO_RESTART_DEADBAND
-        for axis, value in (("x", dx), ("y", dy)):
-            blocked = self.precision_blocked[axis]
-            if blocked is not None:
-                sign, magnitude = blocked
-                if (value == 0 or (1 if value > 0 else -1) != sign
-                        or abs(value) <= magnitude-3 or abs(value) >= magnitude+4):
-                    self.precision_blocked[axis] = None
-                    self.precision_no_progress[axis] = 0
-        move_x = abs(dx) > threshold_x and self.precision_blocked["x"] is None
-        move_y = abs(dy) > threshold_y and self.precision_blocked["y"] is None
+        """Proportionally center a stationary target without pulse/hold cycling."""
+        threshold_x = (
+            self.AUTO_DEADBAND_X if self.x_was_moving
+            else self.AUTO_RESTART_DEADBAND
+        )
+        threshold_y = (
+            self.AUTO_DEADBAND_Y if self.y_was_moving
+            else self.AUTO_RESTART_DEADBAND
+        )
+
+        move_x = abs(dx) > threshold_x
+        move_y = abs(dy) > threshold_y
+
         if not move_x and not move_y:
-            was_active = self.x_was_moving or self.y_was_moving or self.motor_active or self.precision_active
+            was_active = (
+                self.x_was_moving or self.y_was_moving
+                or self.motor_active
+            )
             if self.motor_active:
                 self._stop_motor()
                 self.idle_motion_samples.clear()
@@ -572,69 +576,42 @@ class AutoCenterService:
             self.precision_active = False
             self.pulse_until = 0.0
             self.next_correction = 0.0
-            self.x_was_moving = self.y_was_moving = False
-            if was_active:
-                self._log(f"AUTO: Centered within {self.AUTO_RESTART_DEADBAND}px restart deadband; holding.")
-            return
-
-        self.x_was_moving, self.y_was_moving = move_x, move_y
-        direction = self._direction(dx, dy, move_x, move_y)
-        error = max(abs(dx) if move_x else 0, abs(dy) if move_y else 0)
-        if self.precision_active:
-            if error > self.AUTO_CONTINUOUS_EXIT_ERROR:
-                self.precision_active = False
-                if self.motor_active:
-                    self._stop_motor()
-                self.pulse_until = self.next_correction = 0.0
-        elif error <= self.AUTO_CONTINUOUS_ERROR:
-            self.precision_active = True
-            if self.motor_active and self.continuous_active:
-                self._stop_motor()
-            self.continuous_active = False
-            self.pulse_until = self.next_correction = 0.0
-
-        if not self.precision_active:
-            progress = min(1.0, max(0.0, (error-self.AUTO_RESTART_DEADBAND)/
-                                    (self.AUTO_FULL_SPEED_ERROR-self.AUTO_RESTART_DEADBAND)))
-            strength = self.AUTO_MIN_STRENGTH + (self.AUTO_MAX_STRENGTH-self.AUTO_MIN_STRENGTH)*progress
-            self._send_move(direction, strength, now)
-            self.continuous_active = True
-            self.pulse_until = self.next_correction = 0.0
-            return
-
-        self.continuous_active = False
-        if self.motor_active:
-            if now < self.pulse_until:
-                return
-            pulse = self.precision_pulse_start
-            self._stop_motor()
-            if pulse is not None:
-                start_dx, start_dy, pulse_direction = pulse
-                commanded_x = "left" in pulse_direction or "right" in pulse_direction
-                commanded_y = "up" in pulse_direction or "down" in pulse_direction
-                for axis, before, after, commanded in (
-                    ("x", start_dx, dx, commanded_x), ("y", start_dy, dy, commanded_y)
-                ):
-                    if not commanded:
-                        continue
-                    if abs(after) >= abs(before)-1:
-                        self.precision_no_progress[axis] += 1
-                    else:
-                        self.precision_no_progress[axis] = 0
-                    if self.precision_no_progress[axis] >= 2:
-                        self.precision_blocked[axis] = (1 if after > 0 else -1 if after < 0 else 0, abs(after))
-                        self.precision_no_progress[axis] = 0
-                        self._log(f"AUTO: Holding {axis.upper()} precision correction; two pulses made no measurable progress.")
             self.precision_pulse_start = None
-            self.next_correction = now + self.AUTO_PRECISION_SETTLE_TIME
+            self.x_was_moving = False
+            self.y_was_moving = False
+            if was_active:
+                self._log(
+                    "AUTO: Centered within calibrated deadband; holding."
+                )
             return
 
-        if now < self.next_correction:
-            return
-        ratio = min(1.0, max(0.0, (error-self.AUTO_RESTART_DEADBAND)/
-                             (self.AUTO_CONTINUOUS_ERROR-self.AUTO_RESTART_DEADBAND)))
-        strength = self.AUTO_PRECISION_MIN_STRENGTH + (self.AUTO_PRECISION_MAX_STRENGTH-self.AUTO_PRECISION_MIN_STRENGTH)*ratio
-        pulse_ms = self.AUTO_PRECISION_MIN_PULSE_MS + (self.AUTO_PRECISION_MAX_PULSE_MS-self.AUTO_PRECISION_MIN_PULSE_MS)*ratio
+        self.x_was_moving = move_x
+        self.y_was_moving = move_y
+        direction = self._direction(dx, dy, move_x, move_y)
+
+        # Scale motor strength with the remaining center-to-center error.
+        # The lower ceiling deliberately slows the final approach and avoids
+        # the full-speed bursts produced by the former mode-switching logic.
+        error = max(
+            abs(dx) if move_x else 0,
+            abs(dy) if move_y else 0,
+        )
+        progress = min(
+            1.0,
+            max(
+                0.0,
+                (error - self.AUTO_RESTART_DEADBAND)
+                / (self.AUTO_FULL_SPEED_ERROR - self.AUTO_RESTART_DEADBAND),
+            ),
+        )
+        strength = 0.045 + (0.12 - 0.045) * progress
+
+        self.precision_active = False
+        self.pulse_until = 0.0
+        self.next_correction = 0.0
+        self.precision_pulse_start = None
+        self.precision_no_progress = {"x": 0, "y": 0}
+        self.precision_blocked = {"x": None, "y": None}
+
         if self._send_move(direction, strength, now):
-            self.precision_pulse_start = (dx, dy, direction)
-            self.pulse_until = now + pulse_ms/1000.0
+            self.continuous_active = True
