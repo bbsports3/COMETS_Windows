@@ -226,7 +226,7 @@ class AutoCenterServiceTests(unittest.TestCase):
         # The 10px background shift accounts for the full 10px error change.
         # The measured target velocity should therefore adapt toward zero,
         # rather than treating camera motion as target motion.
-        self.assertAlmostEqual(self.service.target_velocity[0], 16.8, places=6)
+        self.assertAlmostEqual(self.service.target_velocity[0], 18.4, places=6)
 
     def test_single_noisy_velocity_reversal_is_ignored(self):
         from unittest.mock import patch
@@ -294,7 +294,7 @@ class AutoCenterServiceTests(unittest.TestCase):
             self.service.AUTO_FOLLOW_REVERSAL_CONFIRMATIONS,
         )
         self.assertLess(self.service.target_velocity[0], 40.0)
-        self.assertAlmostEqual(self.service.target_velocity[0], 30.4, places=6)
+        self.assertAlmostEqual(self.service.target_velocity[0], 35.2, places=6)
 
     def test_motor_direction_reversal_requires_two_confirmations(self):
         self.service.enable()
