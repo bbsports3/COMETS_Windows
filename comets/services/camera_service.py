@@ -152,16 +152,36 @@ class CameraService(QObject):
 
         return True
 
+    def request_stop(self) -> None:
+        """Ask both stream workers to exit without blocking the GUI thread."""
+        for worker in (self._wide_worker, self._tele_worker):
+            if worker is not None and worker.isRunning():
+                worker.stop()
+
+    def is_stopped(self) -> bool:
+        """Return whether both workers have exited, releasing stopped refs."""
+        if (
+            self._wide_worker is not None
+            and not self._wide_worker.isRunning()
+        ):
+            self._wide_worker = None
+
+        if (
+            self._tele_worker is not None
+            and not self._tele_worker.isRunning()
+        ):
+            self._tele_worker = None
+
+        return self._wide_worker is None and self._tele_worker is None
+
     def stop(self) -> bool:
+        # Preserve the blocking service API for existing callers and tests.
+        self.request_stop()
+
         workers = (
             ("wide", self._wide_worker),
             ("telephoto", self._tele_worker),
         )
-
-        # Request both streams to stop before waiting for either one.
-        for _name, worker in workers:
-            if worker is not None and worker.isRunning():
-                worker.stop()
 
         still_running = []
         for name, worker in workers:
@@ -171,17 +191,6 @@ class CameraService(QObject):
             if worker.isRunning() and not worker.wait(7000):
                 still_running.append((name, worker))
 
-        # Keep ownership of any thread that did not stop. Dropping the last
-        # reference to a running QThread can crash the application.
-        self._wide_worker = next(
-            (worker for name, worker in still_running if name == "wide"),
-            None,
-        )
-        self._tele_worker = next(
-            (worker for name, worker in still_running if name == "telephoto"),
-            None,
-        )
-
         if still_running:
             names = ", ".join(name for name, _worker in still_running)
             self.status_changed.emit(
@@ -189,5 +198,6 @@ class CameraService(QObject):
             )
             return False
 
+        self.is_stopped()
         self.status_changed.emit("Camera stopped")
         return True
