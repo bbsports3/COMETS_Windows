@@ -725,10 +725,23 @@ class TrackingPage(QWidget):
             if self.auto_center.enabled:
                 x, y, width, height = result.box
                 frame_height, frame_width = result.frame.shape[:2]
-                dx = (x + width / 2.0) - frame_width / 2.0
-                dy = (y + height / 2.0) - frame_height / 2.0
-                self.auto_center.update(dx, dy, frame=result.frame,
-                                        target_box=result.box, zoom=1)
+                # Auto-center on the calibrated telephoto optical axis,
+                # not the geometric center of the wide-camera frame.
+                dx = (
+                    (x + width / 2.0)
+                    - (frame_width / 2.0 + TELE_BORESIGHT_OFFSET_X)
+                )
+                dy = (
+                    (y + height / 2.0)
+                    - (frame_height / 2.0 + TELE_BORESIGHT_OFFSET_Y)
+                )
+                self.auto_center.update(
+                    dx,
+                    dy,
+                    frame=result.frame,
+                    target_box=result.box,
+                    zoom=1,
+                )
 
         self._refresh_auto_button()
 
