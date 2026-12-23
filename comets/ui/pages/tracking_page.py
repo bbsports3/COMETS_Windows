@@ -324,18 +324,26 @@ class TrackingPage(QWidget):
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom,
         )
 
-        layout.addWidget(self.video_container, 1)
+        # Keep the wide image as the dominant area and place manual movement
+        # controls in a dedicated side panel rather than over the camera.
+        content_row = QHBoxLayout()
+        content_row.setSpacing(12)
+        content_row.addWidget(self.video_container, 1)
 
-        joystick_row = QHBoxLayout()
+        control_panel = QWidget()
+        control_panel.setMinimumWidth(190)
+        control_panel.setMaximumWidth(220)
+        control_layout = QVBoxLayout(control_panel)
+        control_layout.setContentsMargins(8, 8, 8, 8)
+        control_layout.setSpacing(10)
 
-        joystick_label = QLabel("TELESCOPE\nMOVEMENT")
+        joystick_label = QLabel("TELESCOPE MOVEMENT")
         joystick_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        joystick_label.setWordWrap(True)
         joystick_label.setStyleSheet(
             "font-weight: bold;color: #aab8c2;"
         )
-
-        joystick_row.addWidget(joystick_label)
-        joystick_row.addStretch(1)
+        control_layout.addWidget(joystick_label)
 
         self.joystick = VirtualJoystick()
         self.joystick.direction_changed.connect(
@@ -343,10 +351,15 @@ class TrackingPage(QWidget):
         )
         self.joystick.released.connect(self._on_joystick_released)
 
-        joystick_row.addWidget(self.joystick)
-        joystick_row.addStretch(1)
+        joystick_holder = QHBoxLayout()
+        joystick_holder.addStretch(1)
+        joystick_holder.addWidget(self.joystick)
+        joystick_holder.addStretch(1)
+        control_layout.addLayout(joystick_holder)
+        control_layout.addStretch(1)
 
-        layout.addLayout(joystick_row)
+        content_row.addWidget(control_panel)
+        layout.addLayout(content_row, 1)
 
         self.stream_status = QLabel("Camera idle")
         self.stream_status.setWordWrap(True)
