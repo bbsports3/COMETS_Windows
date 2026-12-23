@@ -234,6 +234,7 @@ class TrackingPage(QWidget):
         self._tracking_result = None
         self.auto_center = AutoCenterService(telescope)
         self._auto_search_paused = False
+        self._shutdown_requested = False
 
         self._tracking_thread = QThread(self)
         self._tracking_worker = TrackingWorker(tracking)
@@ -913,12 +914,14 @@ class TrackingPage(QWidget):
         super().hideEvent(event)
 
     def shutdown(self) -> bool:
-        """Request worker shutdown and report whether its thread has exited."""
-        self._auto_search_paused = False
-        self.auto_center.disable()
-        self._refresh_auto_button()
+        """Request worker shutdown once and report whether it has exited."""
+        if not self._shutdown_requested:
+            self._shutdown_requested = True
+            self._auto_search_paused = False
+            self.auto_center.disable()
+            self._refresh_auto_button()
 
-        if self._tracking_thread.isRunning():
-            self._tracking_thread.quit()
+            if self._tracking_thread.isRunning():
+                self._tracking_thread.quit()
 
         return not self._tracking_thread.isRunning()
