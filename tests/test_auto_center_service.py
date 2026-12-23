@@ -312,6 +312,21 @@ class AutoCenterServiceTests(unittest.TestCase):
         self.assertEqual(self.service.follow_command_count["x"], 0)
         self.assertEqual(self.service.follow_command_candidate["x"], 0)
 
+    def test_precision_correction_starts_before_target_reaches_telephoto_center(self):
+        self.service.enable()
+        self.service.follow_probe_completed = True
+
+        # A 60px center-to-center error is still outside the restart deadband,
+        # but should use a short precision pulse rather than continuous motion.
+        self.service.update(60, 0)
+
+        self.assertTrue(self.service.precision_active)
+        self.assertTrue(self.service.motor_active)
+        self.assertEqual(self.telescope.moves[-1][0], "right")
+        pulse_duration = self.service.pulse_until - self.clock()
+        self.assertGreaterEqual(pulse_duration, 0.055)
+        self.assertLessEqual(pulse_duration, 0.150)
+
     def test_precision_correction_uses_short_pulse_and_settle_delay(self):
         self.service.enable()
         self.service.follow_probe_completed = True
