@@ -109,5 +109,91 @@ class AutoCenterServiceTests(unittest.TestCase):
         self.assertAlmostEqual(motion[0], 2.0, delta=1.0)
 
 
+    def test_precision_correction_uses_short_pulse_and_settle_delay(self):
+        self.service.enable()
+        self.service.follow_probe_completed = True
+
+        self.service.update(25, 0)
+
+        self.assertTrue(self.service.precision_active)
+        self.assertTrue(self.service.motor_active)
+        direction, strength = self.telescope.moves[-1]
+        self.assertEqual(direction, "right")
+        self.assertGreaterEqual(strength, self.service.AUTO_PRECISION_MIN_STRENGTH)
+        self.assertLessEqual(strength, self.service.AUTO_PRECISION_MAX_STRENGTH)
+        pulse_duration = self.service.pulse_until - self.clock()
+        self.assertGreaterEqual(pulse_duration, 0.055)
+        self.assertLessEqual(pulse_duration, 0.150)
+
+        self.clock.advance(pulse_duration)
+        self.service.update(25, 0)
+        self.assertFalse(self.service.motor_active)
+        self.assertEqual(self.telescope.stops, 1)
+
+        moves_before_settle = len(self.telescope.moves)
+        self.clock.advance(self.service.AUTO_PRECISION_SETTLE_TIME / 2)
+        self.service.update(25, 0)
+        self.assertEqual(len(self.telescope.moves), moves_before_settle)
+
+    def test_restart_deadband_holds_without_moving(self):
+        self.service.enable()
+        self.service.follow_probe_completed = True
+
+        self.service.update(16, -16)
+
+        self.assertEqual(self.telescope.moves, [])
+        self.assertFalse(self.service.motor_active)
+
+    def test_two_precision_pulses_without_progress_block_that_axis(self):
+        self.service.enable()
+        self.service.follow_probe_completed = True
+
+        self.service.update(25, 0)
+        for _ in range(2):
+            pulse_duration = self.service.pulse_until - self.clock()
+            self.clock.advance(pulse_duration)
+            self.service.update(25, 0)
+            self.clock.advance(self.service.AUTO_PRECISION_SETTLE_TIME)
+            if self.service.precision_blocked["x"] is None:
+                self.service.update(25, 0)
+
+        self.assertIsNotNone(self.service.precision_blocked["x"])
+        self.assertEqual(len(self.telescope.moves), 2)
+
+    def test_motion_probe_detects_sustained_target_motion(self):
+        self.service.enable()
+        self.service.update(0, 0)
+        self.clock.advance(self.service.AUTO_FOLLOW_IDLE_SETTLE)
+
+        for sample in range(11):
+            dx = 15 + sample * 2
+            self.service.update(dx, 0)
+            if sample < 10:
+                self.clock.advance(0.1)
+
+        self.assertTrue(self.service.follow_active)
+        self.assertEqual(self.service.target_velocity[0], 20.0)
+        self.assertTrue(self.telescope.moves)
+        self.assertEqual(self.telescope.moves[-1][0], "right")
+
+    def test_follow_returns_to_stationary_mode_after_target_quiets(self):
+        self.service.enable()
+        self.service.follow_active = True
+        self.service.follow_probe_completed = True
+        self.service.follow_previous_time = self.clock()
+        self.service.follow_previous_error = {"x": 35.0, "y": 0.0}
+        self.service.target_velocity = (0.0, 0.0)
+
+        for _ in range(9):
+            self.clock.advance(0.1)
+            self.service.update(35, 0)
+
+        self.assertFalse(self.service.follow_active)
+        self.assertTrue(
+            any("returning to stationary centering" in message.lower()
+                for message in self.logs)
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
