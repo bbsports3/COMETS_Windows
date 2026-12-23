@@ -151,11 +151,11 @@ class RecordingService(QObject):
                 self._last_error = error
         self.state_changed.emit(state)
 
-    def _finish_process(self, process):
+    def _finish_process(self, process, send_quit=True):
         if process.poll() is not None:
             return
         try:
-            if process.stdin:
+            if send_quit and process.stdin:
                 process.stdin.write(b"q\n")
                 process.stdin.flush()
             process.wait(timeout=15)
@@ -235,7 +235,7 @@ class RecordingService(QObject):
                         except (BrokenPipeError, OSError):
                             pass
                 for process in launched:
-                    self._finish_process(process)
+                    self._finish_process(process, send_quit=False)
 
             for output in outputs:
                 if os.path.exists(output):
