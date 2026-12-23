@@ -158,6 +158,33 @@ class AutoCenterServiceTests(unittest.TestCase):
         estimator.assert_called_once_with(frame, target_box, 4)
 
 
+    def test_follow_estimator_subtracts_camera_motion_from_target_velocity(self):
+        from unittest.mock import patch
+
+        self.service.follow_active = True
+        self.service.follow_previous_time = self.clock()
+        self.service.follow_previous_error = {"x": 20.0, "y": 0.0}
+        self.service.target_velocity = (20.0, 0.0)
+
+        frame = np.zeros((240, 320, 3), dtype=np.uint8)
+        target_box = (140, 100, 40, 40)
+
+        with patch.object(
+            self.service,
+            "_estimate_background_motion",
+            return_value=((10.0, 0.0), 20),
+        ) as estimator:
+            self.clock.advance(0.05)
+            self.service._update_follow(
+                30, 0, frame, target_box, self.clock(), zoom=1
+            )
+
+        estimator.assert_called_once_with(frame, target_box, 1)
+        # The 10px background shift accounts for the full 10px error change.
+        # The measured target velocity should therefore adapt toward zero,
+        # rather than treating camera motion as target motion.
+        self.assertAlmostEqual(self.service.target_velocity[0], 18.4, places=6)
+
     def test_precision_correction_uses_short_pulse_and_settle_delay(self):
         self.service.enable()
         self.service.follow_probe_completed = True
