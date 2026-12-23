@@ -53,6 +53,7 @@ class AutoCenterServiceTests(unittest.TestCase):
 
     def test_large_stationary_offset_commands_correct_direction(self):
         self.assertTrue(self.service.enable())
+        self.service.follow_probe_completed = True
         self.service.update(80, 0)
         self.assertTrue(self.telescope.moves)
         direction, strength = self.telescope.moves[-1]
@@ -62,6 +63,7 @@ class AutoCenterServiceTests(unittest.TestCase):
 
     def test_diagonal_offset_uses_diagonal_motor_command(self):
         self.service.enable()
+        self.service.follow_probe_completed = True
         self.service.update(90, -70)
         self.assertEqual(self.telescope.moves[-1][0], "up_right")
 
@@ -73,6 +75,7 @@ class AutoCenterServiceTests(unittest.TestCase):
 
     def test_disable_stops_active_motor_and_clears_enabled_state(self):
         self.service.enable()
+        self.service.follow_probe_completed = True
         self.service.update(80, 0)
         self.assertTrue(self.service.motor_active)
         stops_before = self.telescope.stops
@@ -118,6 +121,7 @@ class AutoCenterServiceTests(unittest.TestCase):
 
     def test_reacquisition_reset_stops_motor_and_clears_motion_history(self):
         self.service.enable()
+        self.service.follow_probe_completed = True
         self.service.update(80, 0)
         self.service.follow_active = True
         self.service.target_velocity = (28.0, 8.0)
