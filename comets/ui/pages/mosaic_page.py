@@ -1,17 +1,48 @@
+﻿from pathlib import Path
 
 import numpy as np
 import cv2
 
-from PySide6.QtCore import Qt, QRectF, Signal
-from PySide6.QtGui import QImage, QPainter, QPen, QColor, QFont
+from comets.services.stitch_service import StitchService
+
+from PySide6.QtCore import Qt, QRectF, Signal, QEvent, QThread
+from PySide6.QtGui import QImage, QPainter, QPen, QColor, QFont, QPixmap
 from PySide6.QtWidgets import (
     QWidget,
     QVBoxLayout,
     QLabel,
     QPushButton,
     QHBoxLayout,
+    QFileDialog,
+    QMessageBox,
+    QDialog,
+    QGraphicsView,
+    QGraphicsScene,
 )
 
+
+class StitchWorker(QThread):
+    result_ready = Signal(bool, str, object)
+    progress = Signal(str)
+
+    def __init__(self, stitch_service, folder, parent=None):
+        super().__init__(parent)
+        self.stitch_service = stitch_service
+        self.folder = folder
+
+    def run(self):
+        try:
+            self.stitch_service.progress_callback = self.progress.emit
+            result = self.stitch_service.stitch_folder(self.folder)
+            self.result_ready.emit(*result)
+        except Exception as exc:
+            self.result_ready.emit(
+                False,
+                f"Unexpected stitching error: {exc}",
+                None,
+            )
+        finally:
+            self.stitch_service.progress_callback = None
 
 class MosaicView(QWidget):
     selection_changed = Signal(object)
@@ -24,6 +55,7 @@ class MosaicView(QWidget):
         self.drag_end = None
         self.selection = None
         self.tiles = []
+        self.overlay_transform = np.eye(3, dtype=np.float64)
 
         self.setMinimumHeight(330)
         self.setObjectName("VideoPlaceholder")
@@ -32,6 +64,34 @@ class MosaicView(QWidget):
     def set_image(self, image):
         self.image = image
         self.update()
+
+    def set_overlay_transform(self, transform):
+        self.overlay_transform = transform.copy()
+        self.update()
+
+    @staticmethod
+    def mosaic_transform_point(transform, x, y):
+        point = np.array([[[float(x), float(y)]]], dtype=np.float32)
+        result = cv2.perspectiveTransform(point, transform)
+        return float(result[0, 0, 0]), float(result[0, 0, 1])
+
+    @classmethod
+    def mosaic_transform_rect(cls, rect, transform):
+        x1, y1, x2, y2 = rect
+        corners = [
+            cls.mosaic_transform_point(transform, x1, y1),
+            cls.mosaic_transform_point(transform, x2, y1),
+            cls.mosaic_transform_point(transform, x2, y2),
+            cls.mosaic_transform_point(transform, x1, y2),
+        ]
+        xs = [point[0] for point in corners]
+        ys = [point[1] for point in corners]
+        return (
+            int(round(min(xs))),
+            int(round(min(ys))),
+            int(round(max(xs))),
+            int(round(max(ys))),
+        )
 
     def clear_selection(self):
         self.selection = None
@@ -145,6 +205,28 @@ class MosaicView(QWidget):
         painter.drawImage(display_rect, self.image)
 
         selection = self.selection
+        display_tiles = self.tiles
+
+        if selection and self.overlay_transform is not None:
+            selection = self.mosaic_transform_rect(
+                selection,
+                self.overlay_transform,
+            )
+
+            display_tiles = [
+                (
+                    number,
+                    *self.mosaic_transform_point(
+                        self.overlay_transform, cx, cy
+                    ),
+                    tw,
+                    th,
+                    *self.mosaic_transform_point(
+                        self.overlay_transform, px, py
+                    ),
+                )
+                for number, cx, cy, tw, th, px, py in self.tiles
+            ]
 
         if self.drag_start is not None and self.drag_end is not None:
             x1 = min(self.drag_start[0], self.drag_end[0])
@@ -172,7 +254,7 @@ class MosaicView(QWidget):
         painter.setPen(QPen(QColor(0, 255, 255), 2))
         painter.drawRect(QRectF(left, top, right - left, bottom - top))
 
-        for number, cx, cy, tw, th, px, py in self.tiles:
+        for number, cx, cy, tw, th, px, py in display_tiles:
             tile_left, tile_top = screen_point(cx - tw / 2, cy - th / 2)
             tile_right, tile_bottom = screen_point(cx + tw / 2, cy + th / 2)
 
@@ -217,6 +299,9 @@ class MosaicPage(QWidget):
         self.capture_in_progress = False
         self.sequence_active = False
         self.next_tile_index = 0
+        self.completed_output_dir = None
+        self.stitch_service = StitchService()
+        self.stitch_worker = None
 
         layout = QVBoxLayout(self)
 
@@ -235,12 +320,14 @@ class MosaicPage(QWidget):
         self.new_button = QPushButton("NEW MOSAIC")
         self.align_button = QPushButton("ALIGN TILE 01")
         self.capture_button = QPushButton("CAPTURE")
+        self.stitch_button = QPushButton("STITCH MOSAIC")
         self.cancel_button = QPushButton("CANCEL")
 
         self.buttons = [
             self.new_button,
             self.align_button,
             self.capture_button,
+            self.stitch_button,
             self.cancel_button,
         ]
 
@@ -253,6 +340,7 @@ class MosaicPage(QWidget):
         self.cancel_button.clicked.connect(self.cancel_mosaic)
         self.align_button.clicked.connect(self.align_tile)
         self.capture_button.clicked.connect(self.capture_current_tile)
+        self.stitch_button.clicked.connect(self.stitch_mosaic)
 
         self.align_button.setEnabled(False)
         self.capture_button.setEnabled(False)
@@ -266,6 +354,69 @@ class MosaicPage(QWidget):
         self.telescope.photo_captured.connect(self.handle_photo_captured)
         self.telescope.photo_capture_failed.connect(self.handle_photo_capture_failed)
 
+    def stitch_mosaic(self):
+        if self.capture_in_progress or self.sequence_active:
+            self.status.setText("Wait for mosaic capture to finish before stitching.")
+            return
+
+        if self.stitch_worker is not None:
+            self.status.setText("A stitching operation is already running.")
+            return
+
+        folder = self.completed_output_dir
+
+        if folder is None or not Path(folder).is_dir():
+            folder = QFileDialog.getExistingDirectory(
+                self,
+                "Select a folder containing captured mosaic tiles",
+                str(Path("Panoramas").resolve()),
+            )
+
+            if not folder:
+                self.status.setText("Stitching cancelled. Select a capture folder when ready.")
+                return
+
+        self.stitch_button.setEnabled(False)
+        self.status.setText(
+            "STITCHING MOSAIC\nPlease do not close COMETS or interrupt the process."
+        )
+
+        worker = StitchWorker(self.stitch_service, folder, self)
+        self.stitch_worker = worker
+        worker.progress.connect(self.handle_stitch_progress)
+        worker.result_ready.connect(self.handle_stitch_result)
+        worker.finished.connect(self.handle_stitch_worker_finished)
+        worker.start()
+
+    def handle_stitch_progress(self, message):
+        self.status.setText(
+            f"STITCHING MOSAIC\n{message}\nPlease wait..."
+        )
+
+    def handle_stitch_result(self, success, message, output_path):
+        self.stitch_button.setEnabled(True)
+
+        if success:
+            self.status.setText(f"MOSAIC STITCHED! Saved: {output_path}")
+            try:
+                preview = PanoramaPreview(output_path, self)
+                preview.exec()
+            except Exception as exc:
+                QMessageBox.warning(
+                    self,
+                    "Panorama preview failed",
+                    "The panorama was stitched successfully, but the preview "
+                    f"could not be opened:\n{exc}",
+                )
+        else:
+            self.status.setText(f"Stitching failed: {message}")
+            QMessageBox.warning(self, "Mosaic stitching failed", message)
+
+    def handle_stitch_worker_finished(self):
+        worker = self.stitch_worker
+        self.stitch_worker = None
+        if worker is not None:
+            worker.deleteLater()
     def handle_camera_status(self, message):
         if self.mosaic.alignment_state != "SLEW":
             return
@@ -289,14 +440,23 @@ class MosaicPage(QWidget):
             self.status.setText(f"Photo saved: {path}")
             return
 
+        self.mosaic.record_captured_tile(
+            path,
+            self.next_tile_index,
+        )
+
         self.next_tile_index += 1
 
         if self.next_tile_index >= len(self.mosaic.tiles):
             self.sequence_active = False
+            self.mosaic.write_manifest(complete=True)
+            self.completed_output_dir = self.mosaic.output_dir
             self.status.setText(
-                f"Mosaic complete! {len(self.mosaic.tiles)} tiles saved."
+                f"MOSAIC CAPTURE COMPLETE! {len(self.mosaic.tiles)} tiles saved. "
+                "Click STITCH MOSAIC to create your panorama."
             )
             self.new_button.setEnabled(True)
+            self.stitch_button.setEnabled(True)
             self.cancel_button.setEnabled(False)
             return
 
@@ -305,6 +465,7 @@ class MosaicPage(QWidget):
     def handle_photo_capture_failed(self, message):
         self.capture_in_progress = False
         self.sequence_active = False
+        self.stitch_button.setEnabled(True)
         self.status.setText(f"Capture failed: {message}")
     
     def begin_tile_alignment(self, tile_index):
@@ -379,7 +540,10 @@ class MosaicPage(QWidget):
 
         self.sequence_active = True
         self.next_tile_index = 0
+        self.mosaic.captured_tiles = []
+        self.mosaic.write_manifest(complete=False)
         self.capture_in_progress = True
+        self.stitch_button.setEnabled(False)
 
         self.capture_button.setEnabled(False)
         self.status.setText("Capturing tile 01...")
@@ -390,6 +554,8 @@ class MosaicPage(QWidget):
             self.status.setText("Could not start photo capture.")
     
     def start_mosaic(self):
+        self.completed_output_dir = None
+
         if not self.mosaic.start_planning():
             self.status.setText("Could not start mosaic session.")
             return
@@ -442,6 +608,15 @@ class MosaicPage(QWidget):
         if self.mosaic.alignment_state == "SLEW":
             state = self.mosaic.update_alignment(self.cv_frame)
 
+            if state == "SLEW":
+                display_transform = (
+                    self.mosaic.slew_transform @ self.mosaic.scene_transform
+                )
+            else:
+                display_transform = self.mosaic.scene_transform
+
+            self.view.set_overlay_transform(display_transform)
+
             if state == "MANUAL_READY":
                 tile_number = self.next_tile_index + 1
                 self.align_button.setEnabled(False)
@@ -460,6 +635,8 @@ class MosaicPage(QWidget):
                 self.status.setText(self.mosaic.alignment_message)
                 self.align_button.setEnabled(True)
                 self.capture_button.setEnabled(False)
+        else:
+            self.view.set_overlay_transform(self.mosaic.scene_transform)
 
     def plan_selection(self, rect):
         if self.view.image is None:
@@ -482,8 +659,126 @@ class MosaicPage(QWidget):
         self.align_button.setEnabled(covered and within_frame and bool(tiles))
 
         self.status.setText(
-            f"Selection: {rect[2] - rect[0]} × {rect[3] - rect[1]} px"
-            f" | Grid: {grid[0]} × {grid[1]}"
+            f"Selection: {rect[2] - rect[0]} Ã— {rect[3] - rect[1]} px"
+            f" | Grid: {grid[0]} Ã— {grid[1]}"
             f" | Tiles: {len(tiles)}"
             f" | {message}"
         )
+
+
+    def shutdown(self):
+        worker = self.stitch_worker
+        if worker is not None and worker.isRunning():
+            print("Waiting for mosaic stitching to finish before closing COMETS...")
+            worker.wait()
+
+class PanoramaGraphicsView(QGraphicsView):
+    def __init__(self, scene, parent=None):
+        super().__init__(scene, parent)
+        self.grabGesture(Qt.GestureType.PinchGesture)
+        self.viewport().setAttribute(
+            Qt.WidgetAttribute.WA_AcceptTouchEvents, True
+        )
+
+    def wheelEvent(self, event):
+        factor = 1.2 if event.angleDelta().y() > 0 else 0.8
+        self.scale(factor, factor)
+
+    def event(self, event):
+        if event.type() == QEvent.Type.Gesture:
+            pinch = event.gesture(Qt.GestureType.PinchGesture)
+            if pinch is not None:
+                factor = pinch.scaleFactor()
+                self.scale(factor, factor)
+                event.accept(pinch)
+                return True
+        return super().event(event)
+
+
+class PanoramaPreview(QDialog):
+    def __init__(self, image_path, parent=None):
+        super().__init__(parent)
+
+        self.setWindowTitle("MOSAIC PREVIEW")
+        self.resize(1100, 750)
+        self.setMinimumSize(600, 400)
+
+        layout = QVBoxLayout(self)
+
+        self.scene = QGraphicsScene(self)
+        self.view = PanoramaGraphicsView(self.scene)
+        self.view.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        self.view.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+        self.view.setTransformationAnchor(
+            QGraphicsView.ViewportAnchor.AnchorUnderMouse
+        )
+
+        preview_bgr = cv2.imread(
+            str(image_path),
+            cv2.IMREAD_REDUCED_COLOR_4,
+        )
+
+        if preview_bgr is None:
+            raise RuntimeError("Could not load the stitched panorama.")
+
+        preview_rgb = cv2.cvtColor(preview_bgr, cv2.COLOR_BGR2RGB)
+        height, width = preview_rgb.shape[:2]
+
+        preview_image = QImage(
+            preview_rgb.data,
+            width,
+            height,
+            int(preview_rgb.strides[0]),
+            QImage.Format.Format_RGB888,
+        ).copy()
+
+        pixmap = QPixmap.fromImage(preview_image)
+
+        if pixmap.isNull():
+            raise RuntimeError("Could not create the panorama preview.")
+
+        self.scene.addPixmap(pixmap)
+        self.view.setSceneRect(pixmap.rect())
+        layout.addWidget(self.view, 1)
+
+        controls = QHBoxLayout()
+
+        zoom_out = QPushButton("ZOOM OUT")
+        zoom_in = QPushButton("ZOOM IN")
+        fit_button = QPushButton("FIT IMAGE")
+        close_button = QPushButton("CLOSE")
+
+        for button in (zoom_out, zoom_in, fit_button, close_button):
+            button.setMinimumHeight(45)
+            button.setObjectName("ActionButton")
+            controls.addWidget(button)
+
+        zoom_out.clicked.connect(lambda: self.view.scale(0.8, 0.8))
+        zoom_in.clicked.connect(lambda: self.view.scale(1.25, 1.25))
+        fit_button.clicked.connect(self.fit_image)
+        close_button.clicked.connect(self.accept)
+
+        layout.addLayout(controls)
+        self.fit_image()
+        self.setWindowState(
+            self.windowState() | Qt.WindowState.WindowMaximized
+        )
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "scene") and self.scene.sceneRect().isValid():
+            self.fit_image()
+
+    def fit_image(self):
+        self.view.resetTransform()
+        self.view.fitInView(
+            self.scene.sceneRect(),
+            Qt.AspectRatioMode.KeepAspectRatio,
+        )
+
+
+
+
+
+
+

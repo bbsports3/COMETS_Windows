@@ -1,5 +1,8 @@
 Things for COMETS:
-
+Add a focus button somewhere to allow user single click focus
+Add an "autofocus" during mosaic to always have image focused
+Recapture bad tiles if one is found during stitching?
+Dont want to have to click Track to start live view if im doing a mosaic,
 
 
 
@@ -8,3 +11,5 @@ Things for COMETS:
 
 cd "C:\Users\bbspo\OneDrive\Desktop\Astro Photograph\COMETS_Windows"
 .\.venv\Scripts\Activate.ps1
+
+python -c "from comets.app import run; raise SystemExit(run())"

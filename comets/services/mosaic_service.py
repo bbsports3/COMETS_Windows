@@ -1,4 +1,5 @@
 from datetime import datetime
+import json
 from pathlib import Path
 import math
 import time
@@ -31,6 +32,7 @@ class MosaicService:
         self.tiles = []
         self.grid_size = (0, 0)
         self.selection = None
+        self.captured_tiles = []
         self.alignment_state = "IDLE"
         self.alignment_message = ""
 
@@ -228,11 +230,18 @@ class MosaicService:
             self.alignment_message = "Not enough scene features for alignment"
             return False
 
-        self.master_rect = tuple(self.selection)
-        self.scene_transform = np.eye(3, dtype=np.float64)
+        if self.master_rect is None:
+            self.master_rect = tuple(self.selection)
 
-        self.slew_start_rect = self.master_rect
-        self.slew_target = (float(tile[5]), float(tile[6]))
+        self.slew_start_rect = self._transform_rect(
+            self.master_rect,
+            self.scene_transform,
+        )
+        self.slew_target = self._transform_point(
+            self.scene_transform,
+            float(tile[5]),
+            float(tile[6]),
+        )
         self.slew_transform = np.eye(3, dtype=np.float64)
 
         self.slew_start_gray = gray.copy()
@@ -480,6 +489,8 @@ class MosaicService:
         self.tiles = tiles
         self.grid_size = (len(xs), len(ys))
         self.selection = rect
+        self.captured_tiles = []
+        self.write_manifest()
 
         return tiles, self.grid_size
 
@@ -519,6 +530,40 @@ class MosaicService:
 
         return covered, within_frame, message
 
+    def save_manifest(self, completed_tiles=None, complete=False):
+        if not self.output_dir:
+            return False
+
+        if completed_tiles is not None:
+            self.captured_tiles = list(completed_tiles)
+
+        if not self.grid_size[0] or not self.grid_size[1]:
+            return False
+
+        columns, rows = self.grid_size
+        manifest = {
+            "version": 1,
+            "columns": columns,
+            "rows": rows,
+            "total_tiles": len(self.tiles),
+            "complete": bool(complete),
+            "tiles": self.captured_tiles,
+        }
+
+        destination = self.output_dir / "mosaic_manifest.json"
+        temporary = destination.with_suffix(".json.tmp")
+
+        try:
+            temporary.write_text(
+                json.dumps(manifest, indent=2),
+                encoding="utf-8",
+            )
+            temporary.replace(destination)
+            return True
+        except OSError as exc:
+            print(f"Could not save mosaic manifest: {exc}")
+            return False
+
     def cancel(self) -> None:
         if self.alignment_state == "SLEW":
             self.telescope.stop_motor()
@@ -535,3 +580,36 @@ class MosaicService:
         self.tiles = []
         self.grid_size = (0, 0)
         self.selection = None
+        self.captured_tiles = []
+
+    def write_manifest(self, complete=False) -> None:
+        self.save_manifest(complete=complete)
+
+    def record_captured_tile(self, path, tile_index: int) -> None:
+        columns, rows = self.grid_size
+
+        if columns <= 0 or rows <= 0 or not 0 <= tile_index < len(self.tiles):
+            raise ValueError("Invalid mosaic tile index or grid.")
+
+        row = tile_index // columns
+        position_in_row = tile_index % columns
+        column = (
+            position_in_row
+            if row % 2 == 0
+            else columns - 1 - position_in_row
+        )
+
+        entry = {
+            "number": tile_index + 1,
+            "row": row,
+            "column": column,
+            "filename": Path(path).name,
+        }
+
+        self.captured_tiles = [
+            item for item in self.captured_tiles
+            if item["number"] != tile_index + 1
+        ]
+        self.captured_tiles.append(entry)
+        self.captured_tiles.sort(key=lambda item: item["number"])
+        self.write_manifest()

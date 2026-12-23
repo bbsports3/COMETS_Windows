@@ -1,4 +1,4 @@
-
+﻿
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
     QMainWindow,
@@ -251,5 +251,7 @@ class MainWindow(QMainWindow):
         self._closing = True
 
         self.pages["tracking"].shutdown()
+        self.pages["mosaic"].shutdown()
         self.services.camera.stop()
         self.services.telescope.disconnect()
+
