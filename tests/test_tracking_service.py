@@ -204,5 +204,32 @@ class TrackingServiceTests(unittest.TestCase):
 
 
 
+    def test_reacquisition_is_rejected_when_new_tracker_initialization_fails(self):
+        service = self.make_lost_service()
+        original_tracker = service.tracker
+        candidate_tracker = Mock()
+        candidate_tracker.init.return_value = False
+        frame = np.zeros((480, 640, 3), dtype=np.uint8)
+        original_box = service.last_good_box
+
+        with patch.object(
+            service, "create_tracker", return_value=candidate_tracker
+        ), patch(
+            "comets.services.tracking_service.cv2.matchTemplate",
+            return_value=np.array([[0.95]], dtype=np.float32)
+        ):
+            recovered, new_box, score = service._attempt_reacquire(frame)
+
+        self.assertFalse(recovered)
+        self.assertIsNone(new_box)
+        self.assertAlmostEqual(score, 0.95)
+        self.assertIs(service.tracker, original_tracker)
+        self.assertEqual(service.last_good_box, original_box)
+        candidate_tracker.init.assert_called_once_with(
+            frame, (0, 0, 20, 20)
+        )
+
+
+
 if __name__ == "__main__":
     unittest.main()
