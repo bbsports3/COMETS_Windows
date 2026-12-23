@@ -363,6 +363,52 @@ class AutoCenterServiceTests(unittest.TestCase):
         self.assertIsNotNone(self.service.precision_blocked["x"])
         self.assertEqual(len(self.telescope.moves), 2)
 
+    def test_active_centering_detects_target_motion_after_camera_motion_compensation(self):
+        from unittest.mock import patch
+
+        frame = np.zeros((240, 320, 3), dtype=np.uint8)
+        box = (140, 100, 40, 40)
+        self.service.enable()
+
+        with patch.object(
+            self.service,
+            "_estimate_background_motion",
+            return_value=((0.0, 0.0), 20),
+        ):
+            self.service._estimate_uncontrolled_target_motion(0, 0, frame, box, self.clock())
+            for sample in range(1, 7):
+                self.clock.advance(0.1)
+                self.service._estimate_uncontrolled_target_motion(
+                    sample * 2, 0, frame, box, self.clock()
+                )
+
+        self.assertTrue(self.service.follow_active)
+        self.assertAlmostEqual(self.service.target_velocity[0], 20.0, delta=0.1)
+        self.assertTrue(any("compensated motion" in message.lower() for message in self.logs))
+
+    def test_active_centering_rejects_camera_motion_as_target_motion(self):
+        from unittest.mock import patch
+
+        frame = np.zeros((240, 320, 3), dtype=np.uint8)
+        box = (140, 100, 40, 40)
+        self.service.enable()
+
+        with patch.object(
+            self.service,
+            "_estimate_background_motion",
+            return_value=((3.0, 0.0), 20),
+        ):
+            self.service._estimate_uncontrolled_target_motion(0, 0, frame, box, self.clock())
+            for sample in range(1, 7):
+                self.clock.advance(0.1)
+                # The apparent target offset changes by 3px as the camera moves.
+                self.service._estimate_uncontrolled_target_motion(
+                    sample * 3, 0, frame, box, self.clock()
+                )
+
+        self.assertFalse(self.service.follow_active)
+        self.assertLess(abs(self.service.target_velocity[0]), 1.0)
+
     def test_motion_probe_detects_sustained_target_motion(self):
         self.service.enable()
         self.service.update(0, 0)
