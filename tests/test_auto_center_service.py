@@ -1,0 +1,113 @@
+import unittest
+
+import numpy as np
+
+from comets.services.auto_center_service import AutoCenterService
+
+
+class FakeClock:
+    def __init__(self):
+        self.value = 100.0
+
+    def __call__(self):
+        return self.value
+
+    def advance(self, seconds):
+        self.value += seconds
+
+
+class FakeTelescope:
+    def __init__(self):
+        self.connected = True
+        self.moves = []
+        self.stops = 0
+
+    def is_connected(self):
+        return self.connected
+
+    def move(self, direction, strength=0.30):
+        if not self.connected:
+            return False
+        self.moves.append((direction, strength))
+        return True
+
+    def stop_motor(self):
+        self.stops += 1
+        return self.connected
+
+
+class AutoCenterServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.clock = FakeClock()
+        self.telescope = FakeTelescope()
+        self.logs = []
+        self.service = AutoCenterService(
+            self.telescope, clock=self.clock, logger=self.logs.append
+        )
+
+    def test_enable_requires_connected_telescope(self):
+        self.telescope.connected = False
+        self.assertFalse(self.service.enable())
+        self.assertFalse(self.service.enabled)
+        self.assertEqual(self.telescope.moves, [])
+
+    def test_large_stationary_offset_commands_correct_direction(self):
+        self.assertTrue(self.service.enable())
+        self.service.update(80, 0)
+        self.assertTrue(self.telescope.moves)
+        direction, strength = self.telescope.moves[-1]
+        self.assertEqual(direction, "right")
+        self.assertGreaterEqual(strength, 0.045)
+        self.assertLessEqual(strength, 0.18)
+
+    def test_diagonal_offset_uses_diagonal_motor_command(self):
+        self.service.enable()
+        self.service.update(90, -70)
+        self.assertEqual(self.telescope.moves[-1][0], "up_right")
+
+    def test_near_center_starts_motion_probe_without_motor_command(self):
+        self.service.enable()
+        self.service.update(0, 0)
+        self.assertGreater(self.service.follow_probe_until, self.clock())
+        self.assertEqual(self.telescope.moves, [])
+
+    def test_disable_stops_active_motor_and_clears_enabled_state(self):
+        self.service.enable()
+        self.service.update(80, 0)
+        self.assertTrue(self.service.motor_active)
+        stops_before = self.telescope.stops
+        self.service.disable()
+        self.assertFalse(self.service.enabled)
+        self.assertFalse(self.service.motor_active)
+        self.assertGreater(self.telescope.stops, stops_before)
+
+    def test_disconnect_disarms_controller(self):
+        self.service.enable()
+        self.telescope.connected = False
+        self.service.update(80, 0)
+        self.assertFalse(self.service.enabled)
+        self.assertFalse(self.service.motor_active)
+
+    def test_search_pause_keeps_controller_armed_but_stops_motion(self):
+        self.service.enable()
+        self.service.update(80, 0)
+        self.service.pause_for_search()
+        self.assertTrue(self.service.enabled)
+        self.assertFalse(self.service.motor_active)
+        self.assertIsNone(self.service.active_direction)
+
+    def test_optical_flow_estimator_accepts_clean_frames(self):
+        rng = np.random.default_rng(7)
+        frame = rng.integers(0, 255, (240, 320, 3), dtype=np.uint8)
+        shifted = np.roll(frame, 2, axis=1)
+        self.service._estimate_background_motion(frame, (140, 100, 40, 40))
+        motion, points = self.service._estimate_background_motion(
+            shifted, (142, 100, 40, 40)
+        )
+        self.assertIsNotNone(motion)
+        self.assertGreaterEqual(points, self.service.AUTO_FOLLOW_BACKGROUND_MIN_POINTS)
+        self.assertAlmostEqual(motion[0], 2.0, delta=1.0)
+
+
+if __name__ == "__main__":
+    unittest.main()
