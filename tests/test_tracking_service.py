@@ -133,5 +133,76 @@ class TrackingServiceTests(unittest.TestCase):
         self.assertEqual(result.status, "Target lost")
 
 
+    @staticmethod
+    def make_appearance_service():
+        service = TrackingService()
+        service.tracking = True
+        service.tracker = Mock()
+        service.tracker.update.return_value = (True, (110, 100, 20, 20))
+        service.target_template = np.ones((20, 20), dtype=np.uint8)
+        service.last_good_box = (100, 100, 20, 20)
+        service.tracking_confidence = 0.8
+        return service
+
+    def test_three_weak_appearance_matches_keep_tracking_before_recovery(self):
+        service = self.make_appearance_service()
+        frame = np.zeros((480, 640, 3), dtype=np.uint8)
+
+        with patch.object(
+            service, "_check_target_appearance", return_value=0.10
+        ), patch.object(
+            service, "_attempt_reacquire", return_value=(False, None, 0.20)
+        ) as reacquire:
+            for failure_count in range(1, 4):
+                with patch(
+                    "comets.services.tracking_service.time.monotonic",
+                    return_value=100.0 + failure_count
+                ):
+                    result = service._update_tracking(frame)
+
+                self.assertTrue(service.tracking)
+                self.assertTrue(result.active)
+                self.assertEqual(result.status, "Tracking")
+                self.assertEqual(service.appearance_failures, failure_count)
+
+            self.assertEqual(reacquire.call_count, 0)
+
+            with patch(
+                "comets.services.tracking_service.time.monotonic",
+                return_value=104.0
+            ):
+                result = service._update_tracking(frame)
+
+        self.assertTrue(service.tracking)
+        self.assertTrue(result.active)
+        self.assertEqual(result.status, "Searching for target")
+        self.assertEqual(service.appearance_failures, 4)
+        reacquire.assert_called_once_with(frame)
+
+    def test_good_appearance_match_resets_consecutive_failure_count(self):
+        service = self.make_appearance_service()
+        frame = np.zeros((480, 640, 3), dtype=np.uint8)
+
+        with patch.object(
+            service, "_check_target_appearance",
+            side_effect=(0.10, 0.10, 0.90, 0.10)
+        ), patch.object(
+            service, "_attempt_reacquire", return_value=(False, None, 0.20)
+        ) as reacquire:
+            for now in (101.0, 102.0, 103.0, 104.0):
+                with patch(
+                    "comets.services.tracking_service.time.monotonic",
+                    return_value=now
+                ):
+                    result = service._update_tracking(frame)
+
+        self.assertTrue(service.tracking)
+        self.assertTrue(result.active)
+        self.assertEqual(result.status, "Tracking")
+        self.assertEqual(service.appearance_failures, 1)
+        reacquire.assert_not_called()
+
+
+
 if __name__ == "__main__":
     unittest.main()
