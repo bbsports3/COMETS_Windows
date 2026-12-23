@@ -191,6 +191,15 @@ class CameraService(QObject):
             if worker.isRunning() and not worker.wait(7000):
                 still_running.append((name, worker))
 
+        self._wide_worker = next(
+            (worker for name, worker in still_running if name == "wide"),
+            None,
+        )
+        self._tele_worker = next(
+            (worker for name, worker in still_running if name == "telephoto"),
+            None,
+        )
+
         if still_running:
             names = ", ".join(name for name, _worker in still_running)
             self.status_changed.emit(
@@ -198,6 +207,5 @@ class CameraService(QObject):
             )
             return False
 
-        self.is_stopped()
         self.status_changed.emit("Camera stopped")
         return True
