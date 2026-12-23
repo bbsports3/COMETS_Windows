@@ -527,10 +527,29 @@ class TrackingService:
         appearance_score = -1.0
 
         if success:
-            appearance_score = self._check_target_appearance(
-                frame,
-                box
-            )
+            try:
+                x, y, w, h = [int(v) for v in box]
+                frame_height, frame_width = frame.shape[:2]
+                valid_box = (
+                    w > 0
+                    and h > 0
+                    and x >= 0
+                    and y >= 0
+                    and x + w <= frame_width
+                    and y + h <= frame_height
+                )
+            except (TypeError, ValueError, OverflowError):
+                valid_box = False
+
+            if not valid_box:
+                print("TRACKING UPDATE REJECTED: invalid bounding box.")
+                success = False
+            else:
+                box = (x, y, w, h)
+                appearance_score = self._check_target_appearance(
+                    frame,
+                    box
+                )
 
             raw_confidence = max(
                 0.0,
