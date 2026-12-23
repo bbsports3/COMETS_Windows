@@ -5,6 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from PySide6.QtCore import QCoreApplication
+
 from comets.services.recording_service import RecordingService
 
 
@@ -115,6 +117,7 @@ class RecordingServiceTests(unittest.TestCase):
             def wait(self, timeout=None):
                 return self.returncode
 
+        app = QCoreApplication.instance() or QCoreApplication([])
         with tempfile.TemporaryDirectory() as folder:
             service = RecordingService("ffmpeg-test", folder)
             errors = []
@@ -128,6 +131,7 @@ class RecordingServiceTests(unittest.TestCase):
                     "WIDE", "rtsp://wide", "rtsp://narrow"
                 ))
                 self.assertTrue(service.wait(3))
+                app.processEvents()
 
             self.assertEqual(service.state, "IDLE")
             self.assertTrue(errors)
