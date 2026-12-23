@@ -269,6 +269,8 @@ class TrackingPage(QWidget):
         self.tracking = tracking
         self.recording = recording
         self._tracking_result = None
+        self._target_selected = False
+        self._removing_target = False
         self.auto_center = AutoCenterService(telescope)
         # Keep stationary centering as the acquisition and fallback controller.
         # Enable the gated moving-target follow experiment after the latest flow optimizations.
@@ -450,7 +452,7 @@ class TrackingPage(QWidget):
         self.select_button.setMinimumHeight(52)
         self.select_button.setObjectName("ActionButton")
         self.select_button.setEnabled(False)
-        self.select_button.clicked.connect(self._select_target_prompt)
+        self.select_button.clicked.connect(self._on_select_remove_target)
         row.addWidget(self.select_button)
 
         self.auto_button = QPushButton("AUTO CENTER")
@@ -751,6 +753,9 @@ class TrackingPage(QWidget):
         self.joystick.setEnabled(False)
 
         self.stop_tracking_requested.emit()
+        self._target_selected = False
+        self._removing_target = False
+        self.select_button.setText("SELECT TARGET")
         self.select_button.setEnabled(False)
         self.tracking_status.setText("Tracking stopped.")
 
@@ -788,6 +793,9 @@ class TrackingPage(QWidget):
             self.joystick.setEnabled(False)
             self._on_joystick_released()
             self.select_button.setEnabled(False)
+            self._target_selected = False
+            self._removing_target = False
+            self.select_button.setText("SELECT TARGET")
             self.stop_tracking_requested.emit()
             self._refresh_recording_controls()
 
@@ -918,7 +926,18 @@ class TrackingPage(QWidget):
         self._refresh_auto_button()
 
     def _on_tracking_result(self, result):
+        if self._removing_target:
+            if result.status != "Tracking stopped":
+                return
+            self._removing_target = False
+
         self._tracking_result = result
+        self._target_selected = bool(
+            (result.active or result.lost) and result.box is not None
+        )
+        self.select_button.setText(
+            "REMOVE TARGET" if self._target_selected else "SELECT TARGET"
+        )
 
         if result.display_image is not None and (result.active or result.lost):
             self._tracking_image = result.display_image
@@ -976,13 +995,35 @@ class TrackingPage(QWidget):
 
     def _on_selection_finished(self, selected):
         if selected:
+            self._target_selected = True
+            self.select_button.setText("REMOVE TARGET")
             self.tracking_status.setText(
                 "Target selected. Tracking..."
             )
         else:
+            self._target_selected = False
+            self.select_button.setText("SELECT TARGET")
             self.tracking_status.setText(
                 "Target selection failed. Try another point."
             )
+
+    def _on_select_remove_target(self):
+        if not self._target_selected:
+            self._select_target_prompt()
+            return
+
+        self._removing_target = True
+        self._target_selected = False
+        self.auto_center.disable()
+        self._auto_search_paused = False
+        self._refresh_auto_button()
+        self.stop_tracking_requested.emit()
+
+        # Clear the overlay immediately while the worker stops asynchronously.
+        self._tracking_result = None
+        self.select_button.setText("SELECT TARGET")
+        self.tracking_status.setText("Target removed.")
+        self._update_wide_display(None)
     def show_tele_frame(self, image: QImage):
         # Store the newest preview; the display timer paints it at a bounded rate.
         self._tele_image = image
