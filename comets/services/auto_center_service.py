@@ -194,7 +194,7 @@ class AutoCenterService:
             return f"{vertical}_{horizontal}"
         return vertical or horizontal
 
-    def _estimate_background_motion(self, frame, target_box):
+    def _estimate_background_motion(self, frame, target_box, zoom=1):
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         previous_gray, previous_box = self.previous_gray, self.previous_box
         self.previous_gray = gray
@@ -234,7 +234,11 @@ class AutoCenterService:
         if len(delta) < self.AUTO_FOLLOW_BACKGROUND_MIN_POINTS:
             return None, int(len(delta))
         median = np.median(delta, axis=0)
-        return (float(median[0]), float(median[1])), int(len(delta))
+        scale = max(1, int(zoom))
+        return (
+            float(median[0]) / scale,
+            float(median[1]) / scale,
+        ), int(len(delta))
 
     def update(self, dx, dy, frame=None, target_box=None, zoom=1):
         if not self.enabled:
@@ -311,17 +315,19 @@ class AutoCenterService:
             self.last_console_status = now
 
         if self.follow_active:
-            self._update_follow(dx, dy, frame, target_box, now)
+            self._update_follow(dx, dy, frame, target_box, now, zoom)
             if self.follow_active:
                 return
 
         self._update_stationary(dx, dy, now)
 
-    def _update_follow(self, dx, dy, frame, target_box, now):
+    def _update_follow(self, dx, dy, frame, target_box, now, zoom=1):
         dt = max(0.005, min(0.12, now - self.follow_previous_time if self.follow_previous_time else 0.0))
         background, points = (None, 0)
         if frame is not None and target_box is not None:
-            background, points = self._estimate_background_motion(frame, target_box)
+            background, points = self._estimate_background_motion(
+                frame, target_box, zoom
+            )
 
         outputs = {}
         for axis, error in (("x", float(dx)), ("y", float(dy))):
