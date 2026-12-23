@@ -40,6 +40,7 @@ let lastCommandTime = 0;
 let stopTimer = null;
 let inputBuffer = "";
 let motorQueue = Promise.resolve();
+let cameraQueue = Promise.resolve();
 let motorGeneration = 0;
 
 function report(event, details = {}) {
@@ -73,6 +74,11 @@ async function cameraOperation(action, operation) {
             message: error?.message || String(error)
         });
     }
+}
+
+function queueCameraOperation(action, operation) {
+    cameraQueue = cameraQueue.then(() => cameraOperation(action, operation));
+    return cameraQueue;
 }
 
 function findMediaArray(value, depth = 0) {
@@ -221,16 +227,16 @@ async function handleCommand(command) {
         }
     } else if (command.action === "camera_focus_start") {
         if (![0, 1].includes(command.direction)) return;
-        await cameraOperation("manual_focus", async () => {
+        await queueCameraOperation("manual_focus", async () => {
             await ensureTeleCameraReady();
             await dwarf.focus.startManualContinuous(command.direction);
         });
     } else if (command.action === "camera_focus_stop") {
-        await cameraOperation("manual_focus_stop", async () => {
+        await queueCameraOperation("manual_focus_stop", async () => {
             await dwarf.focus.stopManualContinuous();
         });
     } else if (command.action === "camera_autofocus") {
-        await cameraOperation("autofocus", async () => {
+        await queueCameraOperation("autofocus", async () => {
             await ensureTeleCameraReady();
             await dwarf.focus.autoFocus();
         });
@@ -244,7 +250,7 @@ async function handleCommand(command) {
             });
             return;
         }
-        await cameraOperation("filter", async () => {
+        await queueCameraOperation("filter", async () => {
             await ensureTeleCameraReady();
             dwarf.sendCommandNoWait(FILTER_COMMAND, {
                 paramId: FILTER_PARAM_ID,
@@ -261,7 +267,7 @@ async function handleCommand(command) {
             });
             return;
         }
-        await cameraOperation("gain", async () => {
+        await queueCameraOperation("gain", async () => {
             await ensureTeleCameraReady();
             await dwarf.cameraTele.setGain(value);
         });
