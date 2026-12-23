@@ -335,28 +335,44 @@ class AutoCenterService:
                 if background is not None and points >= self.AUTO_FOLLOW_BACKGROUND_MIN_POINTS:
                     target_rate = max(-600.0, min(600.0, raw_rate - background[index] / dt))
                     old_velocity = self.target_velocity[index]
-                    candidate = 1 if target_rate > 0 else -1 if target_rate < 0 else 0
-                    old_sign = 1 if old_velocity > 0 else -1 if old_velocity < 0 else 0
-                    if candidate and old_sign and candidate != old_sign:
-                        if (abs(target_rate) >= self.AUTO_FOLLOW_REVERSAL_MIN_SPEED
-                                and abs(old_velocity) >= self.AUTO_FOLLOW_REVERSAL_MIN_OLD_SPEED):
-                            self.follow_reversal_count[axis] += 1
-                            self.follow_reversal_candidate[axis] = candidate
-                            if self.follow_reversal_count[axis] >= self.AUTO_FOLLOW_REVERSAL_CONFIRMATIONS:
-                                self.target_velocity = tuple(
-                                    target_rate if i == index else self.target_velocity[i] for i in (0, 1)
-                                )
-                                self.follow_reversal_count[axis] = 0
+                    old_sign = 1 if old_velocity > 0.0 else -1 if old_velocity < 0.0 else 0
+                    new_sign = 1 if target_rate > 0.0 else -1 if target_rate < 0.0 else 0
+                    reversing = (
+                        old_sign != 0
+                        and abs(old_velocity) >= self.AUTO_FOLLOW_REVERSAL_MIN_OLD_SPEED
+                        and new_sign != 0
+                        and new_sign != old_sign
+                        and abs(target_rate) >= self.AUTO_FOLLOW_REVERSAL_MIN_SPEED
+                    )
+                    accept_update = True
+                    if reversing:
+                        if self.follow_reversal_candidate[axis] == new_sign:
+                            self.follow_reversal_count[axis] = min(
+                                self.AUTO_FOLLOW_REVERSAL_CONFIRMATIONS,
+                                self.follow_reversal_count[axis] + 1
+                            )
                         else:
-                            self.follow_reversal_count[axis] = 0
+                            self.follow_reversal_candidate[axis] = new_sign
+                            self.follow_reversal_count[axis] = 1
+                        accept_update = (
+                            self.follow_reversal_count[axis]
+                            >= self.AUTO_FOLLOW_REVERSAL_CONFIRMATIONS
+                        )
                     else:
+                        self.follow_reversal_candidate[axis] = 0
                         self.follow_reversal_count[axis] = 0
+
+                    if accept_update:
+                        if reversing and self.follow_reversal_count[axis] == self.AUTO_FOLLOW_REVERSAL_CONFIRMATIONS:
+                            self.follow_integral[axis] = 0.0
                         alpha = self.AUTO_FOLLOW_VELOCITY_ADAPT_ALPHA
                         adapted = (1-alpha)*old_velocity + alpha*target_rate
                         self.target_velocity = tuple(adapted if i == index else self.target_velocity[i] for i in (0, 1))
                 else:
                     self.follow_reversal_candidate[axis] = 0
                     self.follow_reversal_count[axis] = 0
+            else:
+                self.follow_filtered_rate[axis] = 0.0
             self.follow_previous_error[axis] = error
             position_error = math.copysign(max(0.0, abs(error)-5.0), error)
             target_velocity = self.target_velocity[index]
