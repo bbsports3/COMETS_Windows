@@ -90,6 +90,9 @@ class AutoCenterService:
         self.follow_slow_since = None
         self.target_velocity = (0.0, 0.0)
         self.follow_velocity_time = 0.0
+        self.motion_previous_error = None
+        self.motion_previous_time = 0.0
+        self.motion_velocity_samples = deque(maxlen=7)
         self.follow_previous_time = 0.0
         self.follow_previous_error = {"x": None, "y": None}
         self.follow_filtered_rate = {"x": 0.0, "y": 0.0}
@@ -149,6 +152,9 @@ class AutoCenterService:
         self.follow_slow_since = None
         self.target_velocity = (0.0, 0.0)
         self.follow_velocity_time = 0.0
+        self.motion_previous_error = None
+        self.motion_previous_time = 0.0
+        self.motion_velocity_samples.clear()
         self.follow_previous_time = 0.0
         self.follow_previous_error = {"x": None, "y": None}
         self.follow_filtered_rate = {"x": 0.0, "y": 0.0}
@@ -240,6 +246,64 @@ class AutoCenterService:
             float(median[1]) / scale,
         ), int(len(delta))
 
+    def _estimate_uncontrolled_target_motion(self, dx, dy, frame, target_box, now, zoom=1):
+        """Estimate target motion while centering, subtracting camera motion."""
+        if frame is None or target_box is None:
+            self.motion_previous_error = (float(dx), float(dy))
+            self.motion_previous_time = now
+            return
+
+        background, points = self._estimate_background_motion(frame, target_box, zoom)
+        previous = self.motion_previous_error
+        previous_time = self.motion_previous_time
+        self.motion_previous_error = (float(dx), float(dy))
+        self.motion_previous_time = now
+
+        if background is None or points < self.AUTO_FOLLOW_BACKGROUND_MIN_POINTS:
+            return
+        if previous is None or previous_time <= 0.0:
+            return
+
+        dt = now - previous_time
+        if dt < 0.025 or dt > 0.35:
+            self.motion_velocity_samples.clear()
+            return
+
+        vx = max(-600.0, min(600.0, ((float(dx) - previous[0]) - background[0]) / dt))
+        vy = max(-600.0, min(600.0, ((float(dy) - previous[1]) - background[1]) / dt))
+        self.motion_velocity_samples.append((now, vx, vy))
+
+        samples = list(self.motion_velocity_samples)
+        if len(samples) < 4 or samples[-1][0] - samples[0][0] < 0.20:
+            return
+
+        recent = samples[-5:]
+        rates_x = [sample[1] for sample in recent]
+        rates_y = [sample[2] for sample in recent]
+        median_vx = float(np.median(rates_x))
+        median_vy = float(np.median(rates_y))
+        speed = math.hypot(median_vx, median_vy)
+        axis_rates = rates_x if abs(median_vx) >= abs(median_vy) else rates_y
+        dominant = median_vx if abs(median_vx) >= abs(median_vy) else median_vy
+        agreeing = sum(1 for rate in axis_rates if rate * dominant > 0)
+        if speed < self.AUTO_FOLLOW_DETECT_SPEED or agreeing < 3:
+            return
+
+        self.target_velocity = (median_vx, median_vy)
+        self.follow_active = True
+        self.follow_slow_since = None
+        self.follow_probe_until = 0.0
+        self.follow_probe_completed = False
+        self.follow_integral = {"x": 0.0, "y": 0.0}
+        self.follow_previous_error = {"x": float(dx), "y": float(dy)}
+        self.follow_filtered_rate = {"x": 0.0, "y": 0.0}
+        self.follow_previous_time = now
+        self.follow_velocity_time = now
+        self._log(
+            f"AUTO: Moving-target follow detected from compensated motion "
+            f"(X:{median_vx:+.1f}, Y:{median_vy:+.1f}px/s; background points={points})."
+        )
+
     def update(self, dx, dy, frame=None, target_box=None, zoom=1):
         if not self.enabled:
             return
@@ -249,6 +313,8 @@ class AutoCenterService:
 
         dx, dy = int(round(dx)), int(round(dy))
         now = self._clock()
+        if not self.follow_active:
+            self._estimate_uncontrolled_target_motion(dx, dy, frame, target_box, now, zoom)
         center_limit = self.AUTO_CONTINUOUS_EXIT_ERROR
         if max(abs(dx), abs(dy)) > center_limit:
             self.follow_probe_completed = False
