@@ -28,7 +28,9 @@ class TrackingWorker(QObject):
             return
 
         with self._lock:
-            self._latest_frame = frame.copy()
+            # The caller supplies a newly allocated frame and never mutates it;
+            # retain its reference rather than duplicating a full HD image.
+            self._latest_frame = frame
             self._frame_number += 1
 
     @Slot()
