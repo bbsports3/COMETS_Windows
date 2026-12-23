@@ -491,12 +491,41 @@ class TrackingPage(QWidget):
         if self.telescope.is_connected():
             self.telescope.stop_motor()
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._adopt_running_camera_streams()
+
+    def _adopt_running_camera_streams(self):
+        """Attach the Tracking UI to camera streams started by another page."""
+        wide_worker = self.camera._wide_worker
+        tele_worker = self.camera._tele_worker
+        wide_running = wide_worker is not None and wide_worker.isRunning()
+        tele_running = tele_worker is not None and tele_worker.isRunning()
+
+        if not wide_running:
+            return False
+
+        self.start_button.setEnabled(False)
+        self.stop_button.setEnabled(True)
+        self.tele_view.show()
+        if tele_running:
+            self.tele_view.setText("TELEPHOTO\\nReceiving live feed...")
+            self.stream_status.setText(
+                "Live wide and telephoto cameras connected."
+            )
+        else:
+            self.tele_view.setText("TELEPHOTO\\nFeed unavailable")
+            self.stream_status.setText(
+                "Wide camera live. Telephoto stream is not running."
+            )
+
+        self.joystick.setEnabled(self.telescope.is_connected())
+        self._refresh_recording_controls()
+        self._refresh_auto_button()
+        return True
+
     def start_camera(self):
-        if (
-            self.camera._wide_worker is not None
-            and self.camera._wide_worker.isRunning()
-        ):
-            self.set_stream_status("Camera is already running.")
+        if self._adopt_running_camera_streams():
             return
 
         self.start_button.setEnabled(False)
