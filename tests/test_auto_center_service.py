@@ -112,20 +112,50 @@ class AutoCenterServiceTests(unittest.TestCase):
     def test_optical_flow_estimator_normalizes_motion_for_zoom(self):
         rng = np.random.default_rng(17)
         frame = rng.integers(0, 255, (240, 320, 3), dtype=np.uint8)
-        shifted = np.roll(frame, 4, axis=1)
 
-        self.service._estimate_background_motion(
-            frame, (140, 100, 40, 40), zoom=2
-        )
-        motion, points = self.service._estimate_background_motion(
-            shifted, (144, 100, 40, 40), zoom=2
-        )
+        for zoom in (1, 2, 4):
+            with self.subTest(zoom=zoom):
+                shift = 4 * zoom
+                shifted = np.roll(frame, shift, axis=1)
 
-        self.assertIsNotNone(motion)
-        self.assertGreaterEqual(
-            points, self.service.AUTO_FOLLOW_BACKGROUND_MIN_POINTS
-        )
-        self.assertAlmostEqual(motion[0], 2.0, delta=1.0)
+                self.service.previous_gray = None
+                self.service.previous_box = None
+
+                self.service._estimate_background_motion(
+                    frame, (140, 100, 40, 40), zoom=zoom
+                )
+                motion, points = self.service._estimate_background_motion(
+                    shifted, (140 + shift, 100, 40, 40), zoom=zoom
+                )
+
+                self.assertIsNotNone(motion)
+                self.assertGreaterEqual(
+                    points, self.service.AUTO_FOLLOW_BACKGROUND_MIN_POINTS
+                )
+                self.assertAlmostEqual(motion[0], 4.0, delta=1.0)
+
+    def test_update_forwards_zoom_to_follow_estimator(self):
+        from unittest.mock import patch
+
+        self.service.enable()
+        self.service.follow_active = True
+        self.service.follow_probe_completed = True
+        self.service.follow_previous_time = self.clock()
+        self.service.follow_previous_error = {"x": 20.0, "y": 0.0}
+        self.service.target_velocity = (20.0, 0.0)
+
+        frame = np.zeros((240, 320, 3), dtype=np.uint8)
+        target_box = (140, 100, 40, 40)
+
+        with patch.object(
+            self.service,
+            "_estimate_background_motion",
+            return_value=((0.0, 0.0), 20),
+        ) as estimator:
+            self.clock.advance(0.05)
+            self.service.update(21, 0, frame, target_box, zoom=4)
+
+        estimator.assert_called_once_with(frame, target_box, 4)
 
 
     def test_precision_correction_uses_short_pulse_and_settle_delay(self):
