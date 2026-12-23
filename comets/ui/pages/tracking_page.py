@@ -5,7 +5,6 @@ import time
 import cv2
 import numpy as np
 
-from PySide6.QtCore import Qt, QTimer, Signal, QPointF, QRectF
 from PySide6.QtCore import Qt, QTimer, Signal, QPointF, QRectF, QThread
 from comets.services.tracking_worker import TrackingWorker
 from PySide6.QtGui import (
