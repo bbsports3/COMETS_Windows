@@ -459,11 +459,11 @@ class MosaicPage(QWidget):
         self.stitch_worker = None
         if worker is not None:
             worker.deleteLater()
-    def handle_camera_status(self, message):
-        if self.mosaic.alignment_state != "SLEW":
-            return
+    def set_connection_status(self, message):
+        self.status.setText(message)
 
-        if (
+    def handle_camera_status(self, message):
+        if self.mosaic.alignment_state == "SLEW" and (
             message.startswith("Wide camera unavailable")
             or message.startswith("Wide stream interrupted")
             or message.startswith("Wide camera stopped")
@@ -474,6 +474,16 @@ class MosaicPage(QWidget):
             self.mosaic.alignment_message = "Wide camera lost - alignment stopped"
             self.align_button.setEnabled(True)
             self.status.setText(self.mosaic.alignment_message)
+            return
+
+        if message.startswith((
+            "Connecting to wide camera",
+            "Wide camera live",
+            "Wide camera unavailable",
+            "Wide stream interrupted",
+            "Wide camera stopped",
+        )):
+            self.status.setText(message)
     
     def handle_photo_captured(self, path):
         self.capture_in_progress = False
