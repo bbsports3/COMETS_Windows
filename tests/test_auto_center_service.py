@@ -316,46 +316,34 @@ class AutoCenterServiceTests(unittest.TestCase):
         self.assertEqual(self.service.follow_command_count["x"], 0)
         self.assertEqual(self.service.follow_command_candidate["x"], 0)
 
-    def test_precision_correction_starts_before_target_reaches_telephoto_center(self):
+    def test_proportional_centering_uses_continuous_motion_near_center(self):
         self.service.enable()
         self.service.follow_probe_completed = True
 
-        # A 60px center-to-center error is still outside the restart deadband,
-        # but should use a short precision pulse rather than continuous motion.
-        self.service.update(60, 0)
+        self.service.update(25, 0)
 
-        self.assertTrue(self.service.precision_active)
         self.assertTrue(self.service.motor_active)
+        self.assertTrue(self.service.continuous_active)
+        self.assertFalse(self.service.precision_active)
         self.assertEqual(self.telescope.moves[-1][0], "right")
-        pulse_duration = self.service.pulse_until - self.clock()
-        self.assertGreaterEqual(pulse_duration, 0.055)
-        self.assertLessEqual(pulse_duration, 0.150)
+        self.assertEqual(self.service.pulse_until, 0.0)
+        self.assertGreaterEqual(self.telescope.moves[-1][1], 0.045)
+        self.assertLessEqual(self.telescope.moves[-1][1], 0.12)
 
-    def test_precision_correction_uses_short_pulse_and_settle_delay(self):
+    def test_proportional_strength_decreases_as_target_approaches_center(self):
         self.service.enable()
         self.service.follow_probe_completed = True
 
-        self.service.update(25, 0)
+        self.service.update(80, 0)
+        far_strength = self.telescope.moves[-1][1]
 
-        self.assertTrue(self.service.precision_active)
-        self.assertTrue(self.service.motor_active)
-        direction, strength = self.telescope.moves[-1]
-        self.assertEqual(direction, "right")
-        self.assertGreaterEqual(strength, self.service.AUTO_PRECISION_MIN_STRENGTH)
-        self.assertLessEqual(strength, self.service.AUTO_PRECISION_MAX_STRENGTH)
-        pulse_duration = self.service.pulse_until - self.clock()
-        self.assertGreaterEqual(pulse_duration, 0.055)
-        self.assertLessEqual(pulse_duration, 0.150)
-
-        self.clock.advance(pulse_duration)
+        self.clock.advance(self.service.MOTOR_KEEPALIVE)
         self.service.update(25, 0)
-        self.assertFalse(self.service.motor_active)
-        self.assertEqual(self.telescope.stops, 1)
+        near_strength = self.telescope.moves[-1][1]
 
-        moves_before_settle = len(self.telescope.moves)
-        self.clock.advance(self.service.AUTO_PRECISION_SETTLE_TIME / 2)
-        self.service.update(25, 0)
-        self.assertEqual(len(self.telescope.moves), moves_before_settle)
+        self.assertGreater(far_strength, near_strength)
+        self.assertLessEqual(far_strength, 0.12)
+        self.assertGreaterEqual(near_strength, 0.045)
 
     def test_restart_deadband_holds_without_moving(self):
         self.service.enable()
@@ -366,21 +354,19 @@ class AutoCenterServiceTests(unittest.TestCase):
         self.assertEqual(self.telescope.moves, [])
         self.assertFalse(self.service.motor_active)
 
-    def test_two_precision_pulses_without_progress_block_that_axis(self):
+    def test_centering_stops_inside_deadband_without_precision_lockout(self):
         self.service.enable()
         self.service.follow_probe_completed = True
 
-        self.service.update(25, 0)
-        for _ in range(2):
-            pulse_duration = self.service.pulse_until - self.clock()
-            self.clock.advance(pulse_duration)
-            self.service.update(25, 0)
-            self.clock.advance(self.service.AUTO_PRECISION_SETTLE_TIME)
-            if self.service.precision_blocked["x"] is None:
-                self.service.update(25, 0)
+        self.service.update(80, 0)
+        self.assertTrue(self.service.motor_active)
 
-        self.assertIsNotNone(self.service.precision_blocked["x"])
-        self.assertEqual(len(self.telescope.moves), 2)
+        self.service.update(10, 0)
+
+        self.assertFalse(self.service.motor_active)
+        self.assertFalse(self.service.precision_active)
+        self.assertIsNone(self.service.precision_blocked["x"])
+        self.assertEqual(self.telescope.stops, 1)
 
     def test_active_centering_detects_target_motion_after_camera_motion_compensation(self):
         from unittest.mock import patch
