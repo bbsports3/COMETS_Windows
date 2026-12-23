@@ -221,7 +221,7 @@ class TrackingServiceTests(unittest.TestCase):
                 original_box = service.last_good_box
 
                 with patch.object(
-                    service, "_check_target_appearance"
+                    service, "_check_target_appearance", return_value=0.90
                 ) as appearance, patch.object(
                     service, "_attempt_reacquire",
                     return_value=(False, None, 0.20)
