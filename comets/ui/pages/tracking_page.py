@@ -233,9 +233,6 @@ class TrackingPage(QWidget):
         self.tracking = tracking
         self._tracking_result = None
         self.auto_center = AutoCenterService(telescope)
-        # Keep the proven stationary centering controller active, but disable
-        # experimental moving-target optical flow until the video pipeline is validated.
-        self.auto_center.moving_target_follow_enabled = False
         self._auto_search_paused = False
         self._shutdown_requested = False
 
