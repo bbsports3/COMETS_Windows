@@ -161,6 +161,12 @@ class MainWindow(QMainWindow):
 
     def _ensure_mosaic_live(self):
         """Connect the Mini and start both camera streams when Mosaic is opened."""
+        if self._mosaic_auto_start_pending:
+            self.pages["mosaic"].set_connection_status(
+                "Connecting to DWARF Mini and starting cameras..."
+            )
+            return
+
         camera = self.services.camera
         wide_worker = camera._wide_worker
         if wide_worker is not None and wide_worker.isRunning():
