@@ -912,10 +912,13 @@ class TrackingPage(QWidget):
         self._on_joystick_released()
         super().hideEvent(event)
 
-    def shutdown(self):
+    def shutdown(self) -> bool:
+        """Request worker shutdown and report whether its thread has exited."""
         self._auto_search_paused = False
         self.auto_center.disable()
         self._refresh_auto_button()
+
         if self._tracking_thread.isRunning():
             self._tracking_thread.quit()
-            self._tracking_thread.wait(3000)
+
+        return not self._tracking_thread.isRunning()
