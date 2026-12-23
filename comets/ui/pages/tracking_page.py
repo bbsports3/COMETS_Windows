@@ -615,6 +615,7 @@ class TrackingPage(QWidget):
         self.tracking_status.setText("Tracking stopped.")
 
         self.stop_button.setEnabled(False)
+        self._refresh_auto_button()
         self.camera.stop()
 
         self._wide_image = None
@@ -641,6 +642,7 @@ class TrackingPage(QWidget):
             self._refresh_auto_button()
             self.start_button.setEnabled(True)
             self.stop_button.setEnabled(False)
+            self._refresh_auto_button()
             self.joystick.setEnabled(False)
             self._on_joystick_released()
             self.select_button.setEnabled(False)
