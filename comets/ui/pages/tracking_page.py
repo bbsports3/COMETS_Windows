@@ -267,9 +267,9 @@ class TrackingPage(QWidget):
         self._pending_host = None
         self._active_direction = None
 
-        # Limit wide-camera display refreshes to 20 FPS.
+        # Refresh both previews at 10 FPS; tracking runs independently.
         self._display_timer = QTimer(self)
-        self._display_timer.setInterval(50)
+        self._display_timer.setInterval(100)
         self._display_timer.timeout.connect(
             self._refresh_wide_display
         )
@@ -746,6 +746,7 @@ class TrackingPage(QWidget):
 
     def _refresh_wide_display(self):
         self._update_wide_display(self._tracking_result)
+        self._update_tele_display()
 
     def _on_selection_finished(self, selected):
         if selected:
@@ -757,8 +758,8 @@ class TrackingPage(QWidget):
                 "Target selection failed. Try another point."
             )
     def show_tele_frame(self, image: QImage):
+        # Store the newest preview; the display timer paints it at a bounded rate.
         self._tele_image = image
-        self._update_tele_display()
 
     def _update_wide_display(self, result=None):
         if self._wide_image is None:
@@ -810,7 +811,7 @@ class TrackingPage(QWidget):
             pixmap.scaled(
                 self.view.size(),
                 Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
+                Qt.TransformationMode.FastTransformation,
             )
         )
 
