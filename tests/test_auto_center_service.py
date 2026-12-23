@@ -368,6 +368,41 @@ class AutoCenterServiceTests(unittest.TestCase):
         self.assertIsNone(self.service.precision_blocked["x"])
         self.assertEqual(self.telescope.stops, 1)
 
+    def test_off_center_target_uses_stationary_centering_without_running_optical_flow(self):
+        from unittest.mock import patch
+
+        self.service.enable()
+        frame = np.zeros((240, 320, 3), dtype=np.uint8)
+        box = (140, 100, 40, 40)
+
+        with patch.object(
+            self.service, "_estimate_uncontrolled_target_motion"
+        ) as estimator:
+            self.service.update(240, -20, frame, box)
+
+        estimator.assert_not_called()
+        self.assertTrue(self.service.motor_active)
+        self.assertFalse(self.service.follow_active)
+        self.assertEqual(self.telescope.moves[-1][0], "right")
+
+    def test_background_flow_downscales_large_frames_and_restores_pixel_units(self):
+        rng = np.random.default_rng(27)
+        frame = rng.integers(0, 255, (1080, 1920, 3), dtype=np.uint8)
+        shifted = np.roll(frame, 9, axis=1)
+
+        self.service._estimate_background_motion(
+            frame, (840, 500, 120, 120)
+        )
+        motion, points = self.service._estimate_background_motion(
+            shifted, (849, 500, 120, 120)
+        )
+
+        self.assertIsNotNone(motion)
+        self.assertGreaterEqual(
+            points, self.service.AUTO_FOLLOW_BACKGROUND_MIN_POINTS
+        )
+        self.assertAlmostEqual(motion[0], 9.0, delta=2.0)
+
     def test_active_centering_detects_target_motion_after_camera_motion_compensation(self):
         from unittest.mock import patch
 
