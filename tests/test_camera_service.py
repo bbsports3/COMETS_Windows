@@ -56,6 +56,39 @@ class CameraStreamWorkerTests(unittest.TestCase):
         self.assertIs(service._wide_worker, wide)
         self.assertIn("shutdown timed out", statuses[-1].lower())
 
+    def test_request_stop_signals_both_workers_without_waiting(self):
+        service = CameraService()
+        wide = Mock()
+        tele = Mock()
+        wide.isRunning.return_value = True
+        tele.isRunning.return_value = True
+        service._wide_worker = wide
+        service._tele_worker = tele
+
+        service.request_stop()
+
+        wide.stop.assert_called_once_with()
+        tele.stop.assert_called_once_with()
+        wide.wait.assert_not_called()
+        tele.wait.assert_not_called()
+
+    def test_is_stopped_clears_references_only_after_workers_exit(self):
+        service = CameraService()
+        wide = Mock()
+        tele = Mock()
+        wide.isRunning.side_effect = [True, False]
+        tele.isRunning.side_effect = [False]
+        service._wide_worker = wide
+        service._tele_worker = tele
+
+        self.assertFalse(service.is_stopped())
+        self.assertIs(service._wide_worker, wide)
+        self.assertIsNone(service._tele_worker)
+
+        self.assertTrue(service.is_stopped())
+        self.assertIsNone(service._wide_worker)
+        self.assertIsNone(service._tele_worker)
+
     def test_read_exceptions_release_capture_and_retry_without_crashing(self):
         errors = (
             RuntimeError("simulated RTSP read failure"),
