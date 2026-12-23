@@ -204,7 +204,25 @@ class AutoCenterService:
         return vertical or horizontal
 
     def _estimate_background_motion(self, frame, target_box, zoom=1):
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        frame_height, frame_width = frame.shape[:2]
+        flow_scale = min(
+            1.0,
+            640.0 / max(1, frame_width),
+            360.0 / max(1, frame_height),
+        )
+        if flow_scale < 1.0:
+            flow_frame = cv2.resize(
+                frame,
+                (
+                    max(1, int(round(frame_width * flow_scale))),
+                    max(1, int(round(frame_height * flow_scale))),
+                ),
+                interpolation=cv2.INTER_AREA,
+            )
+        else:
+            flow_frame = frame
+
+        gray = cv2.cvtColor(flow_frame, cv2.COLOR_BGR2GRAY)
         previous_gray, previous_box = self.previous_gray, self.previous_box
         self.previous_gray = gray
         self.previous_box = tuple(target_box)
@@ -214,21 +232,25 @@ class AutoCenterService:
         height, width = previous_gray.shape[:2]
         mask = np.full((height, width), 255, dtype=np.uint8)
         bx, by, bw, bh = previous_box
-        margin = max(12, int(round(max(bw, bh) * 0.75)))
-        x0, y0 = max(0, int(bx) - margin), max(0, int(by) - margin)
-        x1 = min(width, int(bx + bw) + margin)
-        y1 = min(height, int(by + bh) + margin)
+        bx = int(round(bx * flow_scale))
+        by = int(round(by * flow_scale))
+        bw = max(1, int(round(bw * flow_scale)))
+        bh = max(1, int(round(bh * flow_scale)))
+        margin = max(6, int(round(max(bw, bh) * 0.75)))
+        x0, y0 = max(0, bx - margin), max(0, by - margin)
+        x1 = min(width, bx + bw + margin)
+        y1 = min(height, by + bh + margin)
         mask[y0:y1, x0:x1] = 0
         points = cv2.goodFeaturesToTrack(
-            previous_gray, maxCorners=100, qualityLevel=0.01,
-            minDistance=8, mask=mask, blockSize=7
+            previous_gray, maxCorners=60, qualityLevel=0.01,
+            minDistance=6, mask=mask, blockSize=7
         )
         if points is None or len(points) < self.AUTO_FOLLOW_BACKGROUND_MIN_POINTS:
             return None, 0
         next_points, status, _ = cv2.calcOpticalFlowPyrLK(
             previous_gray, gray, points, None,
-            winSize=(21, 21), maxLevel=3,
-            criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 20, 0.03)
+            winSize=(15, 15), maxLevel=2,
+            criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 15, 0.03)
         )
         if next_points is None or status is None:
             return None, 0
@@ -245,8 +267,8 @@ class AutoCenterService:
         median = np.median(delta, axis=0)
         scale = max(1, int(zoom))
         return (
-            float(median[0]) / scale,
-            float(median[1]) / scale,
+            float(median[0]) / max(1e-9, flow_scale * scale),
+            float(median[1]) / max(1e-9, flow_scale * scale),
         ), int(len(delta))
 
     def _estimate_uncontrolled_target_motion(self, dx, dy, frame, target_box, now, zoom=1):
@@ -316,8 +338,18 @@ class AutoCenterService:
 
         dx, dy = int(round(dx)), int(round(dy))
         now = self._clock()
-        if self.moving_target_follow_enabled and not self.follow_active:
-            self._estimate_uncontrolled_target_motion(dx, dy, frame, target_box, now, zoom)
+        # First use the proven centering controller to bring a distant target
+        # into the follow envelope. Avoid expensive optical flow and prevent
+        # repeated follow/centering handoffs while the target is far off-center.
+        follow_envelope = 180
+        if (
+            self.moving_target_follow_enabled
+            and not self.follow_active
+            and max(abs(dx), abs(dy)) <= follow_envelope
+        ):
+            self._estimate_uncontrolled_target_motion(
+                dx, dy, frame, target_box, now, zoom
+            )
         center_limit = self.AUTO_CONTINUOUS_EXIT_ERROR
         if max(abs(dx), abs(dy)) > center_limit:
             self.follow_probe_completed = False
