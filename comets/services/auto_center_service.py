@@ -590,8 +590,8 @@ class AutoCenterService:
         direction = self._direction(dx, dy, move_x, move_y)
 
         # Scale motor strength with the remaining center-to-center error.
-        # The lower ceiling deliberately slows the final approach and avoids
-        # the full-speed bursts produced by the former mode-switching logic.
+        # Use the calibrated maximum for long-distance acquisition, while
+        # retaining the proportional ramp that slows the final approach.
         error = max(
             abs(dx) if move_x else 0,
             abs(dy) if move_y else 0,
@@ -604,7 +604,7 @@ class AutoCenterService:
                 / (self.AUTO_FULL_SPEED_ERROR - self.AUTO_RESTART_DEADBAND),
             ),
         )
-        strength = 0.045 + (0.12 - 0.045) * progress
+        strength = self.AUTO_MIN_STRENGTH + (self.AUTO_MAX_STRENGTH - self.AUTO_MIN_STRENGTH) * progress
 
         self.precision_active = False
         self.pulse_until = 0.0
