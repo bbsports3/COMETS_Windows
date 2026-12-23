@@ -1,10 +1,10 @@
 
 import math
+import time
 
 import cv2
 import numpy as np
 
-from PySide6.QtCore import Qt, QTimer, Signal, QPointF, QRectF
 from PySide6.QtCore import Qt, QTimer, Signal, QPointF, QRectF, QThread
 from comets.services.tracking_worker import TrackingWorker
 from PySide6.QtGui import (
@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QHBoxLayout,
     QGridLayout,
+    QComboBox,
 )
 
 from comets.config.settings import AppSettings
@@ -29,6 +30,7 @@ from comets.core.models import ConnectionState
 from comets.services.camera_service import CameraService
 from comets.services.telescope_service import TelescopeService
 from comets.services.tracking_service import TrackingService
+from comets.services.recording_service import RecordingService
 from comets.services.auto_center_service import AutoCenterService
 from comets.services.connection_manager import (
     ConnectionMode,
@@ -224,6 +226,7 @@ class TrackingPage(QWidget):
         camera: CameraService,
         telescope: TelescopeService,
         tracking: TrackingService,
+        recording: RecordingService,
     ):
         super().__init__()
 
@@ -231,6 +234,7 @@ class TrackingPage(QWidget):
         self.camera = camera
         self.telescope = telescope
         self.tracking = tracking
+        self.recording = recording
         self._tracking_result = None
         self.auto_center = AutoCenterService(telescope)
         # Keep stationary centering as the acquisition and fallback controller.
@@ -396,13 +400,39 @@ class TrackingPage(QWidget):
         self.auto_button.clicked.connect(self._toggle_auto_center)
         row.addWidget(self.auto_button)
 
+        layout.addLayout(row)
+
+        recording_row = QHBoxLayout()
+        recording_label = QLabel("RECORD SOURCE")
+        recording_label.setStyleSheet("font-weight: bold;color: #aab8c2;")
+        recording_row.addWidget(recording_label)
+
+        self.record_source = QComboBox()
+        self.record_source.addItems(["BOTH", "WIDE", "NARROW"])
+        self.record_source.setCurrentText("BOTH")
+        self.record_source.setMinimumHeight(42)
+        recording_row.addWidget(self.record_source)
+
         self.record_button = QPushButton("RECORD")
-        self.record_button.setMinimumHeight(52)
+        self.record_button.setMinimumHeight(48)
         self.record_button.setObjectName("ActionButton")
         self.record_button.setEnabled(False)
-        row.addWidget(self.record_button)
+        self.record_button.clicked.connect(self._toggle_recording)
+        recording_row.addWidget(self.record_button)
 
-        layout.addLayout(row)
+        self.recording_status = QLabel("Ready to record when live video is running.")
+        self.recording_status.setWordWrap(True)
+        recording_row.addWidget(self.recording_status, 1)
+        layout.addLayout(recording_row)
+
+        self._recording_timer = QTimer(self)
+        self._recording_timer.setInterval(500)
+        self._recording_timer.timeout.connect(self._refresh_recording_status)
+        self._recording_timer.start()
+
+        self.recording.state_changed.connect(self._on_recording_state_changed)
+        self.recording.error_occurred.connect(self._on_recording_error)
+        self.recording.log_message.connect(print)
 
         self.tracking_status = QLabel(
             "Start the live camera, then click a target in the wide image."
@@ -415,6 +445,7 @@ class TrackingPage(QWidget):
         self.camera.status_changed.connect(self.set_stream_status)
 
         self.telescope.status_changed.connect(self._on_telescope_status)
+        self._refresh_recording_controls()
 
     def _on_joystick_direction(self, direction):
         if not self.stop_button.isEnabled():
@@ -568,6 +599,7 @@ class TrackingPage(QWidget):
         if started:
             self.stop_button.setEnabled(True)
             self.joystick.setEnabled(True)
+            self._refresh_recording_controls()
         else:
             self.set_stream_status(
                 "Camera service could not be started."
@@ -618,6 +650,8 @@ class TrackingPage(QWidget):
             )
 
     def stop_camera(self):
+        if self.recording.is_busy:
+            self.recording.stop()
         self._auto_search_paused = False
         self.auto_center.disable()
         self._refresh_auto_button()
@@ -649,9 +683,11 @@ class TrackingPage(QWidget):
         self.tele_view.hide()
 
         self.start_button.setEnabled(True)
+        self._refresh_recording_controls()
 
     def set_stream_status(self, message: str):
         self.stream_status.setText(message)
+        self._refresh_recording_controls()
 
         if message == "Camera stopped":
             self._auto_search_paused = False
@@ -664,6 +700,75 @@ class TrackingPage(QWidget):
             self._on_joystick_released()
             self.select_button.setEnabled(False)
             self.stop_tracking_requested.emit()
+            self._refresh_recording_controls()
+
+    def _toggle_recording(self):
+        if self.recording.is_busy:
+            self.recording.stop()
+            self._refresh_recording_controls()
+            return
+
+        host = self._pending_host
+        if not host or not self.stop_button.isEnabled():
+            self.recording_status.setText("Start the live camera before recording.")
+            return
+
+        started = self.recording.start(
+            self.record_source.currentText(),
+            f"rtsp://{host}/ch1/stream0",
+            f"rtsp://{host}/ch0/stream0",
+        )
+        if not started:
+            self.recording_status.setText("Recording service is already busy.")
+        self._refresh_recording_controls()
+
+    def _on_recording_state_changed(self, _state: str):
+        self._refresh_recording_controls()
+        self._refresh_recording_status()
+
+    def _on_recording_error(self, message: str):
+        self.recording_status.setText(f"Recording error: {message}")
+        self._refresh_recording_controls()
+
+    def _refresh_recording_controls(self):
+        state = self.recording.state
+        live = self.stop_button.isEnabled()
+        self.record_source.setEnabled(live and state == "IDLE")
+        self.record_button.setEnabled(
+            (live and state == "IDLE") or state in ("STARTING", "RECORDING")
+        )
+        if state == "STARTING":
+            self.record_button.setText("STARTING...")
+        elif state == "RECORDING":
+            self.record_button.setText("STOP")
+        elif state == "STOPPING":
+            self.record_button.setText("FINALIZING...")
+            self.record_button.setEnabled(False)
+        else:
+            self.record_button.setText("RECORD")
+
+    def _refresh_recording_status(self):
+        if self.recording.state == "RECORDING":
+            started_at = self.recording.started_at
+            elapsed = max(0, int(time.monotonic() - started_at)) if started_at else 0
+            minutes, seconds = divmod(elapsed, 60)
+            hours, minutes = divmod(minutes, 60)
+            self.recording_status.setText(
+                f"Recording {self.record_source.currentText()}  "
+                f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+            )
+        elif self.recording.state == "STARTING":
+            self.recording_status.setText("Starting FFmpeg recording...")
+        elif self.recording.state == "STOPPING":
+            self.recording_status.setText("Finalizing MP4 file(s)...")
+        elif self.recording.last_error:
+            self.recording_status.setText(
+                f"Recording error: {self.recording.last_error}"
+            )
+        else:
+            self.recording_status.setText(
+                "Ready to record when live video is running."
+            )
 
     def show_frame(self, image: QImage):
         self._wide_image = image
@@ -954,6 +1059,8 @@ class TrackingPage(QWidget):
         """Request worker shutdown once and report whether it has exited."""
         if not self._shutdown_requested:
             self._shutdown_requested = True
+            if self.recording.is_busy:
+                self.recording.stop()
             self._auto_search_paused = False
             self.auto_center.disable()
             self._refresh_auto_button()

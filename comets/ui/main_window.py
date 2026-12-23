@@ -94,6 +94,7 @@ class MainWindow(QMainWindow):
                 services.camera,
                 services.telescope,
                 services.tracking,
+                services.recording,
             ),
             "mosaic": MosaicPage(
                 services.camera,
@@ -268,6 +269,7 @@ class MainWindow(QMainWindow):
 
         self.pages["tracking"].shutdown()
         self.pages["mosaic"].shutdown()
+        self.services.recording.stop()
         self.services.camera.request_stop()
         self.services.telescope.disconnect()
 
@@ -281,6 +283,7 @@ class MainWindow(QMainWindow):
         tracking_stopped = self.pages["tracking"].shutdown()
         mosaic_stopped = self.pages["mosaic"].shutdown()
         cameras_stopped = self.services.camera.is_stopped()
+        recording_stopped = not self.services.recording.is_busy
         telescope_stopped = (
             self.services.telescope.status().state == ConnectionState.OFFLINE
         )
@@ -292,6 +295,8 @@ class MainWindow(QMainWindow):
             waiting_for.append("mosaic stitching")
         if not cameras_stopped:
             waiting_for.append("camera streams")
+        if not recording_stopped:
+            waiting_for.append("recording finalization")
         if not telescope_stopped:
             waiting_for.append("DWARF Mini connection")
 
