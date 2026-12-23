@@ -76,5 +76,73 @@ class WideDigitalZoomTests(unittest.TestCase):
         self.assertLessEqual(y + height, 481)
 
 
+
+class TargetRemovalButtonTests(unittest.TestCase):
+    class FakeButton:
+        def __init__(self):
+            self.text = None
+
+        def setText(self, text):
+            self.text = text
+
+    class FakeLabel:
+        def __init__(self):
+            self.text = None
+
+        def setText(self, text):
+            self.text = text
+
+    class FakeSignal:
+        def __init__(self):
+            self.emitted = 0
+
+        def emit(self):
+            self.emitted += 1
+
+    class FakeAutoCenter:
+        def __init__(self):
+            self.disabled = False
+
+        def disable(self):
+            self.disabled = True
+
+    def test_remove_target_clears_overlay_and_resets_button(self):
+        page = type("FakePage", (), {})()
+        page._target_selected = True
+        page._removing_target = False
+        page._auto_search_paused = True
+        page._tracking_result = object()
+        page.auto_center = self.FakeAutoCenter()
+        page.stop_tracking_requested = self.FakeSignal()
+        page.select_button = self.FakeButton()
+        page.tracking_status = self.FakeLabel()
+        page._refresh_auto_button = lambda: None
+        page._update_wide_display = lambda result: setattr(
+            page, "displayed_result", result
+        )
+
+        TrackingPage._on_select_remove_target(page)
+
+        self.assertFalse(page._target_selected)
+        self.assertTrue(page._removing_target)
+        self.assertFalse(page._auto_search_paused)
+        self.assertTrue(page.auto_center.disabled)
+        self.assertEqual(page.stop_tracking_requested.emitted, 1)
+        self.assertIsNone(page._tracking_result)
+        self.assertIsNone(page.displayed_result)
+        self.assertEqual(page.select_button.text, "SELECT TARGET")
+        self.assertEqual(page.tracking_status.text, "Target removed.")
+
+    def test_button_prompts_for_selection_when_no_target_exists(self):
+        page = type("FakePage", (), {})()
+        page._target_selected = False
+        page.prompted = False
+        page._select_target_prompt = lambda: setattr(page, "prompted", True)
+
+        TrackingPage._on_select_remove_target(page)
+
+        self.assertTrue(page.prompted)
+
+
 if __name__ == "__main__":
     unittest.main()
