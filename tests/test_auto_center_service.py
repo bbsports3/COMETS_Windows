@@ -185,6 +185,94 @@ class AutoCenterServiceTests(unittest.TestCase):
         # rather than treating camera motion as target motion.
         self.assertAlmostEqual(self.service.target_velocity[0], 18.4, places=6)
 
+    def test_single_noisy_velocity_reversal_is_ignored(self):
+        from unittest.mock import patch
+
+        self.service.enable()
+        self.service.follow_active = True
+        self.service.follow_previous_time = self.clock()
+        self.service.follow_previous_error = {"x": 20.0, "y": 0.0}
+        self.service.target_velocity = (40.0, 0.0)
+        frame = np.zeros((240, 320, 3), dtype=np.uint8)
+        target_box = (140, 100, 40, 40)
+
+        with patch.object(
+            self.service,
+            "_estimate_background_motion",
+            return_value=((0.0, 0.0), 20),
+        ):
+            self.clock.advance(0.1)
+            self.service._update_follow(
+                18, 0, frame, target_box, self.clock(), zoom=1
+            )
+            self.assertEqual(self.service.follow_reversal_count["x"], 1)
+            self.assertAlmostEqual(self.service.target_velocity[0], 40.0)
+
+            # A positive-rate sample breaks the reversal sequence.
+            self.clock.advance(0.1)
+            self.service._update_follow(
+                20, 0, frame, target_box, self.clock(), zoom=1
+            )
+
+        self.assertEqual(self.service.follow_reversal_count["x"], 0)
+        self.assertEqual(self.service.follow_reversal_candidate["x"], 0)
+        self.assertGreater(self.service.target_velocity[0], 0.0)
+
+    def test_sustained_velocity_reversal_is_accepted_after_confirmation(self):
+        from unittest.mock import patch
+
+        self.service.enable()
+        self.service.follow_active = True
+        self.service.follow_previous_time = self.clock()
+        self.service.follow_previous_error = {"x": 20.0, "y": 0.0}
+        self.service.target_velocity = (40.0, 0.0)
+        frame = np.zeros((240, 320, 3), dtype=np.uint8)
+        target_box = (140, 100, 40, 40)
+
+        with patch.object(
+            self.service,
+            "_estimate_background_motion",
+            return_value=((0.0, 0.0), 20),
+        ):
+            self.clock.advance(0.1)
+            self.service._update_follow(
+                18, 0, frame, target_box, self.clock(), zoom=1
+            )
+            self.assertEqual(self.service.follow_reversal_count["x"], 1)
+            self.assertAlmostEqual(self.service.target_velocity[0], 40.0)
+
+            self.clock.advance(0.1)
+            self.service._update_follow(
+                16, 0, frame, target_box, self.clock(), zoom=1
+            )
+
+        self.assertEqual(
+            self.service.follow_reversal_count["x"],
+            self.service.AUTO_FOLLOW_REVERSAL_CONFIRMATIONS,
+        )
+        self.assertLess(self.service.target_velocity[0], 40.0)
+        self.assertAlmostEqual(self.service.target_velocity[0], 35.2, places=6)
+
+    def test_motor_direction_reversal_requires_three_confirmations(self):
+        self.service.enable()
+        self.service.follow_active = True
+        self.service.follow_previous_time = self.clock()
+        self.service.follow_previous_error = {"x": 0.0, "y": 0.0}
+        self.service.target_velocity = (-100.0, 0.0)
+        self.service.follow_command_sign["x"] = 1
+
+        expected_directions = ("right", "right", "left")
+        for expected in expected_directions:
+            self.clock.advance(0.05)
+            self.service._update_follow(
+                0, 0, None, None, self.clock(), zoom=1
+            )
+            self.assertEqual(self.telescope.moves[-1][0], expected)
+
+        self.assertEqual(self.service.follow_command_sign["x"], -1)
+        self.assertEqual(self.service.follow_command_count["x"], 0)
+        self.assertEqual(self.service.follow_command_candidate["x"], 0)
+
     def test_precision_correction_uses_short_pulse_and_settle_delay(self):
         self.service.enable()
         self.service.follow_probe_completed = True
