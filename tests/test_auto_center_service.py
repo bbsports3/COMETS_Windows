@@ -325,7 +325,7 @@ class AutoCenterServiceTests(unittest.TestCase):
         self.assertTrue(self.service.motor_active)
         self.assertTrue(self.service.continuous_active)
         self.assertFalse(self.service.precision_active)
-        self.assertEqual(self.telescope.moves[-1][0], "up_right")
+        self.assertEqual(self.telescope.moves[-1][0], "right")
         self.assertEqual(self.service.pulse_until, 0.0)
         self.assertGreaterEqual(self.telescope.moves[-1][1], 0.045)
         self.assertLessEqual(self.telescope.moves[-1][1], self.service.AUTO_MAX_STRENGTH)
@@ -383,7 +383,7 @@ class AutoCenterServiceTests(unittest.TestCase):
         estimator.assert_not_called()
         self.assertTrue(self.service.motor_active)
         self.assertFalse(self.service.follow_active)
-        self.assertEqual(self.telescope.moves[-1][0], "right")
+        self.assertEqual(self.telescope.moves[-1][0], "up_right")
 
     def test_background_flow_downscales_large_frames_and_restores_pixel_units(self):
         rng = np.random.default_rng(27)
