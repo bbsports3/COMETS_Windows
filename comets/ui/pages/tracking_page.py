@@ -51,14 +51,46 @@ from comets.services.mosaic_service import (
 
 class VideoLabel(QLabel):
     clicked = Signal(int, int)
+    dragged = Signal(int, int)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._press_position = None
+        self._last_position = None
+        self._dragging = False
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
-            self.clicked.emit(
-                int(event.position().x()),
-                int(event.position().y()),
-            )
+            self._press_position = event.position()
+            self._last_position = event.position()
+            self._dragging = False
         super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if (self._press_position is not None
+                and event.buttons() & Qt.MouseButton.LeftButton):
+            position = event.position()
+            if not self._dragging:
+                distance = (position - self._press_position).manhattanLength()
+                if distance >= 8:
+                    self._dragging = True
+            if self._dragging:
+                delta = position - self._last_position
+                self.dragged.emit(int(delta.x()), int(delta.y()))
+                self._last_position = position
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            if self._press_position is not None and not self._dragging:
+                self.clicked.emit(
+                    int(event.position().x()),
+                    int(event.position().y()),
+                )
+            self._press_position = None
+            self._last_position = None
+            self._dragging = False
+        super().mouseReleaseEvent(event)
 
 
 class VirtualJoystick(QWidget):
@@ -271,6 +303,8 @@ class TrackingPage(QWidget):
         self._wide_image = None
         self._tele_image = None
         self._wide_bgr = None
+        self._wide_pan_x = None
+        self._wide_pan_y = None
         self._pending_camera_start = False
         self._pending_host = None
         self._active_direction = None
@@ -334,6 +368,7 @@ class TrackingPage(QWidget):
         self.view.setObjectName("VideoPlaceholder")
         self.view.setScaledContents(False)
         self.view.clicked.connect(self.select_target_at_display_position)
+        self.view.dragged.connect(self.pan_wide_display)
 
         video_layout.addWidget(self.view, 0, 0)
 
@@ -963,25 +998,31 @@ class TrackingPage(QWidget):
         self._update_wide_display(self._tracking_result)
 
     @staticmethod
-    def _wide_crop_rect(frame_width, frame_height, zoom):
-        """Return a centered source-frame crop that preserves the frame aspect."""
+    def _wide_crop_rect(
+        frame_width, frame_height, zoom, center_x=None, center_y=None,
+    ):
+        """Return a bounded crop around a source-frame center."""
         zoom = max(1, int(zoom))
         crop_width = max(1, int(round(frame_width / zoom)))
         crop_height = max(1, int(round(frame_height / zoom)))
         crop_width = min(frame_width, crop_width)
         crop_height = min(frame_height, crop_height)
-        crop_x = (frame_width - crop_width) // 2
-        crop_y = (frame_height - crop_height) // 2
+        center_x = frame_width / 2 if center_x is None else center_x
+        center_y = frame_height / 2 if center_y is None else center_y
+        crop_x = int(round(center_x - crop_width / 2))
+        crop_y = int(round(center_y - crop_height / 2))
+        crop_x = max(0, min(frame_width - crop_width, crop_x))
+        crop_y = max(0, min(frame_height - crop_height, crop_y))
         return crop_x, crop_y, crop_width, crop_height
 
     @classmethod
     def _display_to_source_position(
         cls, display_x, display_y, label_width, label_height,
-        frame_width, frame_height, zoom,
+        frame_width, frame_height, zoom, center_x=None, center_y=None,
     ):
         """Map a tap/click on the zoomed preview back to full-frame pixels."""
         crop_x, crop_y, crop_width, crop_height = cls._wide_crop_rect(
-            frame_width, frame_height, zoom
+            frame_width, frame_height, zoom, center_x, center_y
         )
         scale = min(
             label_width / crop_width,
@@ -998,6 +1039,32 @@ class TrackingPage(QWidget):
             return None
         return crop_x + crop_frame_x, crop_y + crop_frame_y
 
+    def pan_wide_display(self, delta_x, delta_y):
+        """Pan the zoomed preview with mouse or touch drag; never move the mount."""
+        if self._wide_zoom <= 1 or self._wide_image is None:
+            return
+        frame_width = self._wide_image.width()
+        frame_height = self._wide_image.height()
+        crop_x, crop_y, crop_width, crop_height = self._wide_crop_rect(
+            frame_width, frame_height, self._wide_zoom,
+            self._wide_pan_x, self._wide_pan_y,
+        )
+        scale = min(
+            self.view.width() / crop_width,
+            self.view.height() / crop_height,
+        )
+        if scale <= 0:
+            return
+        center_x = (
+            frame_width / 2 if self._wide_pan_x is None else self._wide_pan_x
+        )
+        center_y = (
+            frame_height / 2 if self._wide_pan_y is None else self._wide_pan_y
+        )
+        self._wide_pan_x = center_x - delta_x / scale
+        self._wide_pan_y = center_y - delta_y / scale
+        self._update_wide_display(self._tracking_result)
+
     def _update_wide_display(self, result=None):
         if self._wide_image is None:
             return
@@ -1010,7 +1077,8 @@ class TrackingPage(QWidget):
         frame_width = source_image.width()
         frame_height = source_image.height()
         crop_x, crop_y, crop_width, crop_height = self._wide_crop_rect(
-            frame_width, frame_height, self._wide_zoom
+            frame_width, frame_height, self._wide_zoom,
+            self._wide_pan_x, self._wide_pan_y,
         )
         display_image = source_image.copy(
             crop_x, crop_y, crop_width, crop_height
@@ -1125,6 +1193,8 @@ class TrackingPage(QWidget):
             image_width,
             image_height,
             self._wide_zoom,
+            self._wide_pan_x,
+            self._wide_pan_y,
         )
         if source_position is None:
             return
