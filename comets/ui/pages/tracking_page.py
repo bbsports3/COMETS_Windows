@@ -701,6 +701,7 @@ class TrackingPage(QWidget):
             if (result is None or not result.active or result.box is None
                     or not self.stop_button.isEnabled()):
                 return
+            self._on_joystick_released()
             if not self.auto_center.enable():
                 self.tracking_status.setText("AUTO CENTER requires a connected telescope.")
         self._refresh_auto_button()
