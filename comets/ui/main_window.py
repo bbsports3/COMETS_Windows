@@ -23,6 +23,7 @@ from comets.ui.pages.home_page import HomePage
 from comets.ui.pages.tracking_page import TrackingPage
 from comets.ui.pages.mosaic_page import MosaicPage
 from comets.ui.pages.settings_page import SettingsPage
+from comets.ui.pages.camera_page import CameraPage
 
 
 class MainWindow(QMainWindow):
@@ -36,6 +37,7 @@ class MainWindow(QMainWindow):
         self._mosaic_auto_start_pending = False
         self._closing = False
         self._shutdown_complete = False
+        self._camera_preferences_applied = False
 
         self.setWindowTitle("DWARF MINI COMETS")
         self.resize(1180, 760)
@@ -65,6 +67,7 @@ class MainWindow(QMainWindow):
             ("HOME", "home"),
             ("TRACK", "tracking"),
             ("MOSAIC", "mosaic"),
+            ("CAMERA", "camera"),
             ("SETTINGS", "settings"),
         ]:
             button = QPushButton(label)
@@ -104,6 +107,7 @@ class MainWindow(QMainWindow):
                 services.mosaic,
             ),
             "settings": SettingsPage(settings),
+            "camera": CameraPage(settings, services.telescope),
         }
 
         for page in self.pages.values():
@@ -347,6 +351,12 @@ class MainWindow(QMainWindow):
 
     def on_telescope_status(self, status):
         self.status_strip.set_connection_status(status)
+
+        if status.state != ConnectionState.CONNECTED:
+            self._camera_preferences_applied = False
+        elif not self._camera_preferences_applied:
+            self._camera_preferences_applied = True
+            self.pages["camera"].apply_saved_settings()
 
         self.pages["home"].set_connection_message(
             status.message
