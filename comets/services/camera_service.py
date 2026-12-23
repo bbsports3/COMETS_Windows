@@ -20,6 +20,9 @@ class _StreamWorker(QThread):
         # the telephoto PiP only needs a lightweight preview.
         self._frame_interval = 1.0 / (12 if camera_name == "wide" else 6)
         self._last_frame_emit = 0.0
+        self._stats_started = time.monotonic()
+        self._decoded_frames = 0
+        self._emitted_frames = 0
 
     def stop(self):
         self._stop_requested = True
@@ -64,6 +67,7 @@ class _StreamWorker(QThread):
                         if not ok or frame is None:
                             break
 
+                        self._decoded_frames += 1
                         if not self._should_emit_frame():
                             continue
 
@@ -79,6 +83,17 @@ class _StreamWorker(QThread):
                         ).copy()
 
                         self.frame_ready.emit(image)
+                        self._emitted_frames += 1
+                        elapsed = time.monotonic() - self._stats_started
+                        if elapsed >= 5.0:
+                            print(
+                                f"{camera_label.upper()} STREAM | "
+                                f"decoded_fps={self._decoded_frames / elapsed:.1f} "
+                                f"| emitted_fps={self._emitted_frames / elapsed:.1f}"
+                            )
+                            self._stats_started = time.monotonic()
+                            self._decoded_frames = 0
+                            self._emitted_frames = 0
 
             except Exception as exc:
                 stream_error = exc
