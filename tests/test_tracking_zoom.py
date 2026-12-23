@@ -45,9 +45,9 @@ class WideDigitalZoomTests(unittest.TestCase):
     def test_panned_zoom_maps_display_center_to_selected_source_center(self):
         self.assertEqual(
             TrackingPage._display_to_source_position(
-                320, 240, 640, 480, 640, 480, 2, 100, 350
+                320, 240, 640, 480, 640, 480, 2, 250, 300
             ),
-            (100, 350),
+            (250, 300),
         )
 
     def test_panned_crop_stays_inside_source_frame_edges(self):
