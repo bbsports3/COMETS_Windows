@@ -328,7 +328,7 @@ class TrackingPage(QWidget):
         layout.addWidget(title)
 
         zoom_row = QHBoxLayout()
-        zoom_label = QLabel("WIDE VIEW")
+        zoom_label = QLabel("WIDE VIEW  |  DRAG TO PAN WHEN ZOOMED")
         zoom_label.setStyleSheet("font-weight: bold;color: #aab8c2;")
         zoom_row.addWidget(zoom_label)
 
@@ -1061,8 +1061,14 @@ class TrackingPage(QWidget):
         center_y = (
             frame_height / 2 if self._wide_pan_y is None else self._wide_pan_y
         )
-        self._wide_pan_x = center_x - delta_x / scale
-        self._wide_pan_y = center_y - delta_y / scale
+        self._wide_pan_x = max(
+            crop_width / 2,
+            min(frame_width - crop_width / 2, center_x - delta_x / scale),
+        )
+        self._wide_pan_y = max(
+            crop_height / 2,
+            min(frame_height - crop_height / 2, center_y - delta_y / scale),
+        )
         self._update_wide_display(self._tracking_result)
 
     def _update_wide_display(self, result=None):
