@@ -10,7 +10,7 @@ from comets.services.camera_service import _StreamWorker
 class CameraStreamWorkerTests(unittest.TestCase):
 
     def run_until_retry_stops(self, worker):
-        worker._wait_before_retry = Mock(side_effect=worker.stop)
+        worker._wait_before_retry = Mock(side_effect=lambda _seconds: worker.stop())
         statuses = []
         worker.status_changed.connect(statuses.append)
         worker.run()
