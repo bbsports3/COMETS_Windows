@@ -24,6 +24,13 @@ class _StreamWorker(QThread):
     def stop(self):
         self._stop_requested = True
 
+    def _should_emit_frame(self, now=None):
+        now = time.monotonic() if now is None else now
+        if now - self._last_frame_emit < self._frame_interval:
+            return False
+        self._last_frame_emit = now
+        return True
+
     def run(self):
         retry_delay = 1.0
         camera_label = self.camera_name.capitalize()
@@ -57,10 +64,8 @@ class _StreamWorker(QThread):
                         if not ok or frame is None:
                             break
 
-                        now = time.monotonic()
-                        if now - self._last_frame_emit < self._frame_interval:
+                        if not self._should_emit_frame():
                             continue
-                        self._last_frame_emit = now
 
                         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                         height, width, channels = rgb.shape
