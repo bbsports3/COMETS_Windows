@@ -502,9 +502,14 @@ class TrackingService:
 
         new_box = (new_x, new_y, tw, th)
 
-        self.tracker = self.create_tracker()
-        self.tracker.init(frame, new_box)
+        candidate_tracker = self.create_tracker()
+        initialized = candidate_tracker.init(frame, new_box)
 
+        if initialized is False:
+            print("TARGET REACQUISITION FAILED: tracker initialization failed.")
+            return False, None, float(max_score)
+
+        self.tracker = candidate_tracker
         self.last_good_box = new_box
 
         print(
