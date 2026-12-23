@@ -33,6 +33,7 @@ class MainWindow(QMainWindow):
         self.services = services
         self._connected_host = None
         self._closing = False
+        self._shutdown_complete = False
 
         self.setWindowTitle("DWARF MINI COMETS")
         self.resize(1180, 760)
@@ -79,6 +80,9 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
 
         self.status_strip = StatusStrip()
+        self.shutdown_notice = QLabel("")
+        self.shutdown_notice.setWordWrap(True)
+        self.shutdown_notice.hide()
 
         self.pages = {
             "home": HomePage(
@@ -105,7 +109,12 @@ class MainWindow(QMainWindow):
         body.addWidget(self.stack, 1)
 
         outer.addLayout(body, 1)
+        outer.addWidget(self.shutdown_notice)
         outer.addWidget(self.status_strip)
+
+        self._shutdown_timer = QTimer(self)
+        self._shutdown_timer.setInterval(100)
+        self._shutdown_timer.timeout.connect(self._poll_shutdown)
 
         self.setCentralWidget(root)
 
@@ -236,22 +245,66 @@ class MainWindow(QMainWindow):
         ):
             self.pages["home"].connect_button.setEnabled(True)
 
-        if (
-            self._closing
-            and status.state == ConnectionState.OFFLINE
-        ):
-            QTimer.singleShot(0, self.close)
+        if self._closing:
+            QTimer.singleShot(0, self._poll_shutdown)
 
     def closeEvent(self, event):
-        if self._closing:
+        if self._shutdown_complete:
             event.accept()
             return
 
         event.ignore()
+
+        if self._closing:
+            return
+
         self._closing = True
+        self.shutdown_notice.setText(
+            "Shutting down COMETS safely. Waiting for camera, tracking, "
+            "mosaic, and DWARF Mini services to stop..."
+        )
+        self.shutdown_notice.show()
+        self.setWindowTitle("DWARF MINI COMETS — Shutting down")
 
         self.pages["tracking"].shutdown()
         self.pages["mosaic"].shutdown()
-        self.services.camera.stop()
+        self.services.camera.request_stop()
         self.services.telescope.disconnect()
+
+        self._shutdown_timer.start()
+        self._poll_shutdown()
+
+    def _poll_shutdown(self):
+        if not self._closing or self._shutdown_complete:
+            return
+
+        tracking_stopped = self.pages["tracking"].shutdown()
+        mosaic_stopped = self.pages["mosaic"].shutdown()
+        cameras_stopped = self.services.camera.is_stopped()
+        telescope_stopped = (
+            self.services.telescope.status().state == ConnectionState.OFFLINE
+        )
+
+        waiting_for = []
+        if not tracking_stopped:
+            waiting_for.append("tracking worker")
+        if not mosaic_stopped:
+            waiting_for.append("mosaic stitching")
+        if not cameras_stopped:
+            waiting_for.append("camera streams")
+        if not telescope_stopped:
+            waiting_for.append("DWARF Mini connection")
+
+        if waiting_for:
+            self.shutdown_notice.setText(
+                "Shutting down safely. Still waiting for: "
+                + ", ".join(waiting_for)
+                + ". The window will close automatically when everything stops."
+            )
+            return
+
+        self._shutdown_complete = True
+        self._shutdown_timer.stop()
+        self.shutdown_notice.setText("All services stopped. Closing COMETS...")
+        QTimer.singleShot(0, self.close)
 
