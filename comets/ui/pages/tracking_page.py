@@ -233,6 +233,9 @@ class TrackingPage(QWidget):
         self.tracking = tracking
         self._tracking_result = None
         self.auto_center = AutoCenterService(telescope)
+        # Keep the proven stationary centering controller active, but disable
+        # experimental moving-target optical flow until the video pipeline is validated.
+        self.auto_center.moving_target_follow_enabled = False
         self._auto_search_paused = False
         self._shutdown_requested = False
 
@@ -688,7 +691,7 @@ class TrackingPage(QWidget):
         )
 
         # Submit the newest frame to the tracking worker.
-        self._tracking_worker.submit_frame(self._wide_bgr)
+        self._tracking_worker.submit_frame(self._wide_bgr, image)
 
         if self.stop_button.isEnabled():
             self.select_button.setEnabled(True)
@@ -722,6 +725,9 @@ class TrackingPage(QWidget):
 
     def _on_tracking_result(self, result):
         self._tracking_result = result
+
+        if result.display_image is not None and (result.active or result.lost):
+            self._tracking_image = result.display_image
 
         if result.status == "Searching for target":
             if self.auto_center.enabled and not self._auto_search_paused:
@@ -791,7 +797,11 @@ class TrackingPage(QWidget):
         if self._wide_image is None:
             return
 
-        display_image = self._wide_image.copy()
+        source_image = self._wide_image
+        if (result is not None and (result.active or result.lost)
+                and getattr(result, "display_image", None) is not None):
+            source_image = result.display_image
+        display_image = source_image.copy()
 
         frame_width = display_image.width()
         frame_height = display_image.height()
