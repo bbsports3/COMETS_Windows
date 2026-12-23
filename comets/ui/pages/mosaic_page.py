@@ -214,7 +214,7 @@ class MosaicView(QWidget):
             painter.drawText(
                 self.rect(),
                 Qt.AlignmentFlag.AlignCenter,
-                "Start the live camera from TRACK to display the wide view here.",
+                "Waiting for the live wide-camera feed...",
             )
             return
 
