@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QGridLayout,
     QComboBox,
+    QButtonGroup,
 )
 
 from comets.config.settings import AppSettings
@@ -291,6 +292,30 @@ class TrackingPage(QWidget):
         title = QLabel("TRACKING")
         title.setObjectName("PageTitle")
         layout.addWidget(title)
+
+        zoom_row = QHBoxLayout()
+        zoom_label = QLabel("WIDE VIEW")
+        zoom_label.setStyleSheet("font-weight: bold;color: #aab8c2;")
+        zoom_row.addWidget(zoom_label)
+
+        self._wide_zoom = 1
+        self._zoom_button_group = QButtonGroup(self)
+        self._zoom_button_group.setExclusive(True)
+        self._zoom_buttons = {}
+        for zoom in (1, 2, 4):
+            button = QPushButton(f"{zoom}×")
+            button.setCheckable(True)
+            button.setMinimumHeight(42)
+            button.setMinimumWidth(64)
+            button.clicked.connect(
+                lambda checked=False, factor=zoom: self.set_wide_zoom(factor)
+            )
+            self._zoom_button_group.addButton(button, zoom)
+            self._zoom_buttons[zoom] = button
+            zoom_row.addWidget(button)
+        self._zoom_buttons[1].setChecked(True)
+        zoom_row.addStretch(1)
+        layout.addLayout(zoom_row)
 
         self.video_container = QWidget()
         self.video_container.setMinimumHeight(360)
@@ -927,6 +952,52 @@ class TrackingPage(QWidget):
         # Store the newest preview; the display timer paints it at a bounded rate.
         self._tele_image = image
 
+    def set_wide_zoom(self, zoom):
+        """Set display-only digital zoom; tracking continues on full frames."""
+        zoom = int(zoom)
+        if zoom not in (1, 2, 4):
+            return
+        self._wide_zoom = zoom
+        for factor, button in self._zoom_buttons.items():
+            button.setChecked(factor == zoom)
+        self._update_wide_display(self._tracking_result)
+
+    @staticmethod
+    def _wide_crop_rect(frame_width, frame_height, zoom):
+        """Return a centered source-frame crop that preserves the frame aspect."""
+        zoom = max(1, int(zoom))
+        crop_width = max(1, int(round(frame_width / zoom)))
+        crop_height = max(1, int(round(frame_height / zoom)))
+        crop_width = min(frame_width, crop_width)
+        crop_height = min(frame_height, crop_height)
+        crop_x = (frame_width - crop_width) // 2
+        crop_y = (frame_height - crop_height) // 2
+        return crop_x, crop_y, crop_width, crop_height
+
+    @classmethod
+    def _display_to_source_position(
+        cls, display_x, display_y, label_width, label_height,
+        frame_width, frame_height, zoom,
+    ):
+        """Map a tap/click on the zoomed preview back to full-frame pixels."""
+        crop_x, crop_y, crop_width, crop_height = cls._wide_crop_rect(
+            frame_width, frame_height, zoom
+        )
+        scale = min(
+            label_width / crop_width,
+            label_height / crop_height,
+        )
+        shown_width = crop_width * scale
+        shown_height = crop_height * scale
+        offset_x = (label_width - shown_width) / 2
+        offset_y = (label_height - shown_height) / 2
+        crop_frame_x = int((display_x - offset_x) / scale)
+        crop_frame_y = int((display_y - offset_y) / scale)
+        if not (0 <= crop_frame_x < crop_width
+                and 0 <= crop_frame_y < crop_height):
+            return None
+        return crop_x + crop_frame_x, crop_y + crop_frame_y
+
     def _update_wide_display(self, result=None):
         if self._wide_image is None:
             return
@@ -935,19 +1006,24 @@ class TrackingPage(QWidget):
         if (result is not None and (result.active or result.lost)
                 and getattr(result, "display_image", None) is not None):
             source_image = result.display_image
-        display_image = source_image.copy()
 
-        frame_width = display_image.width()
-        frame_height = display_image.height()
+        frame_width = source_image.width()
+        frame_height = source_image.height()
+        crop_x, crop_y, crop_width, crop_height = self._wide_crop_rect(
+            frame_width, frame_height, self._wide_zoom
+        )
+        display_image = source_image.copy(
+            crop_x, crop_y, crop_width, crop_height
+        )
 
-        tele_width = frame_width * TELE_H_FOV / H_FOV
-        tele_height = frame_height * TELE_V_FOV / V_FOV
+        tele_width = crop_width * TELE_H_FOV / H_FOV
+        tele_height = crop_height * TELE_V_FOV / V_FOV
 
         tele_center_x = (
-            frame_width / 2 + TELE_BORESIGHT_OFFSET_X
+            frame_width / 2 + TELE_BORESIGHT_OFFSET_X - crop_x
         )
         tele_center_y = (
-            frame_height / 2 + TELE_BORESIGHT_OFFSET_Y
+            frame_height / 2 + TELE_BORESIGHT_OFFSET_Y - crop_y
         )
 
         painter = QPainter(display_image)
@@ -969,9 +1045,10 @@ class TrackingPage(QWidget):
             and result.box is not None
             and (result.active or result.lost)
         ):
+            x, y, width, height = result.box
             display_image = self._draw_tracking_overlay(
                 display_image,
-                result.box,
+                (x - crop_x, y - crop_y, width, height),
                 result.status,
             )
 
@@ -1040,30 +1117,19 @@ class TrackingPage(QWidget):
 
         image_width = self._wide_image.width()
         image_height = self._wide_image.height()
-
-        label_width = self.view.width()
-        label_height = self.view.height()
-
-        scale = min(
-            label_width / image_width,
-            label_height / image_height,
+        source_position = self._display_to_source_position(
+            display_x,
+            display_y,
+            self.view.width(),
+            self.view.height(),
+            image_width,
+            image_height,
+            self._wide_zoom,
         )
-
-        shown_width = image_width * scale
-        shown_height = image_height * scale
-
-        offset_x = (label_width - shown_width) / 2
-        offset_y = (label_height - shown_height) / 2
-
-        frame_x = int((display_x - offset_x) / scale)
-        frame_y = int((display_y - offset_y) / scale)
-
-        if not (
-            0 <= frame_x < image_width
-            and 0 <= frame_y < image_height
-        ):
+        if source_position is None:
             return
 
+        frame_x, frame_y = source_position
         self.tracking_status.setText("Selecting target...")
         self.select_target_requested.emit(frame_x, frame_y)
 
