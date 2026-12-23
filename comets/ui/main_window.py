@@ -353,6 +353,19 @@ class MainWindow(QMainWindow):
         ):
             self.pages["home"].connect_button.setEnabled(True)
 
+        if self._mosaic_auto_start_pending:
+            if status.state == ConnectionState.CONNECTED:
+                self._start_mosaic_camera()
+            elif status.state in (
+                ConnectionState.ERROR,
+                ConnectionState.OFFLINE,
+            ):
+                self._mosaic_auto_start_pending = False
+                self._mosaic_pending_connection = None
+                self.pages["mosaic"].set_connection_status(
+                    f"SDK connection failed: {status.message}"
+                )
+
         if self._closing:
             QTimer.singleShot(0, self._poll_shutdown)
 
