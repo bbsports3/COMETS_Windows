@@ -4,6 +4,14 @@ import numpy as np
 import cv2
 
 from comets.services.stitch_service import StitchService
+from comets.services.mosaic_service import (
+    H_FOV,
+    V_FOV,
+    TELE_H_FOV,
+    TELE_V_FOV,
+    TELE_BORESIGHT_OFFSET_X,
+    TELE_BORESIGHT_OFFSET_Y,
+)
 
 from PySide6.QtCore import Qt, QRectF, Signal, QEvent, QThread
 from PySide6.QtGui import QImage, QPainter, QPen, QColor, QFont, QPixmap
@@ -50,6 +58,8 @@ class MosaicView(QWidget):
     def __init__(self):
         super().__init__()
         self.image = None
+        self.tele_image = None
+        self.tele_fov = None
         self.active = False
         self.drag_start = None
         self.drag_end = None
@@ -63,6 +73,14 @@ class MosaicView(QWidget):
 
     def set_image(self, image):
         self.image = image
+        self.update()
+
+    def set_tele_image(self, image):
+        self.tele_image = image
+        self.update()
+
+    def set_tele_fov(self, rect):
+        self.tele_fov = rect
         self.update()
 
     def set_overlay_transform(self, transform):
@@ -203,15 +221,30 @@ class MosaicView(QWidget):
         display_rect = self.image_rect()
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         painter.drawImage(display_rect, self.image)
+        if self.tele_image is not None and not self.tele_image.isNull():
+            pip_width = min(280, int(display_rect.width() * 0.30))
+            pip_height = int(pip_width * 9 / 16)
+            pip_rect = QRectF(
+                display_rect.right() - pip_width - 12,
+                display_rect.top() + 12,
+                pip_width,
+                pip_height,
+            )
+
+            painter.fillRect(pip_rect, QColor(20, 20, 20))
+            painter.drawImage(pip_rect, self.tele_image)
+            painter.setPen(QPen(QColor(0, 255, 255), 2))
+            painter.drawRect(pip_rect)
 
         selection = self.selection
         display_tiles = self.tiles
 
-        if selection and self.overlay_transform is not None:
-            selection = self.mosaic_transform_rect(
-                selection,
-                self.overlay_transform,
-            )
+        if self.overlay_transform is not None:
+            if selection is not None:
+                selection = self.mosaic_transform_rect(
+                    selection,
+                    self.overlay_transform,
+                )
 
             display_tiles = [
                 (
@@ -235,9 +268,6 @@ class MosaicView(QWidget):
             y2 = max(self.drag_start[1], self.drag_end[1])
             selection = (x1, y1, x2, y2)
 
-        if not selection:
-            return
-
         sx = display_rect.width() / self.image.width()
         sy = display_rect.height() / self.image.height()
 
@@ -247,12 +277,13 @@ class MosaicView(QWidget):
                 display_rect.top() + y * sy,
             )
 
-        x1, y1, x2, y2 = selection
-        left, top = screen_point(x1, y1)
-        right, bottom = screen_point(x2, y2)
+        if selection:
+            x1, y1, x2, y2 = selection
+            left, top = screen_point(x1, y1)
+            right, bottom = screen_point(x2, y2)
 
-        painter.setPen(QPen(QColor(0, 255, 255), 2))
-        painter.drawRect(QRectF(left, top, right - left, bottom - top))
+            painter.setPen(QPen(QColor(0, 255, 255), 2))
+            painter.drawRect(QRectF(left, top, right - left, bottom - top))
 
         for number, cx, cy, tw, th, px, py in display_tiles:
             tile_left, tile_top = screen_point(cx - tw / 2, cy - th / 2)
@@ -286,6 +317,16 @@ class MosaicView(QWidget):
                 QRectF(tile_left + 3, tile_top + 3, 25, 17),
                 Qt.AlignmentFlag.AlignCenter,
                 f"{number:02d}",
+            )
+        if self.tele_fov is not None:
+            x1, y1, x2, y2 = self.tele_fov
+            left, top = screen_point(x1, y1)
+            right, bottom = screen_point(x2, y2)
+
+            painter.setPen(QPen(QColor(0, 255, 255), 2))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(
+                QRectF(left, top, right - left, bottom - top)
             )
 
 
@@ -349,6 +390,7 @@ class MosaicPage(QWidget):
         layout.addLayout(row)
 
         self.camera.frame_ready.connect(self.show_frame)
+        self.camera.tele_frame_ready.connect(self.view.set_tele_image)
         self.view.selection_changed.connect(self.plan_selection)
         self.camera.status_changed.connect(self.handle_camera_status)
         self.telescope.photo_captured.connect(self.handle_photo_captured)
@@ -636,7 +678,30 @@ class MosaicPage(QWidget):
                 self.align_button.setEnabled(True)
                 self.capture_button.setEnabled(False)
         else:
-            self.view.set_overlay_transform(self.mosaic.scene_transform)
+            display_transform = self.mosaic.scene_transform
+            self.view.set_overlay_transform(display_transform)
+
+        # The telephoto camera's FOV is fixed relative to the wide camera.
+        # Draw it on every live frame, independently of mosaic tile planning.
+        frame_width = self.cv_frame.shape[1]
+        frame_height = self.cv_frame.shape[0]
+        tele_width = frame_width * TELE_H_FOV / H_FOV
+        tele_height = frame_height * TELE_V_FOV / V_FOV
+
+        tele_center_x = (
+            frame_width / 2 + TELE_BORESIGHT_OFFSET_X
+        )
+        tele_center_y = (
+            frame_height / 2 + TELE_BORESIGHT_OFFSET_Y
+        )
+
+        fov_rect = (
+            tele_center_x - tele_width / 2,
+            tele_center_y - tele_height / 2,
+            tele_center_x + tele_width / 2,
+            tele_center_y + tele_height / 2,
+        )
+        self.view.set_tele_fov(fov_rect)
 
     def plan_selection(self, rect):
         if self.view.image is None:
@@ -659,8 +724,8 @@ class MosaicPage(QWidget):
         self.align_button.setEnabled(covered and within_frame and bool(tiles))
 
         self.status.setText(
-            f"Selection: {rect[2] - rect[0]} Ã— {rect[3] - rect[1]} px"
-            f" | Grid: {grid[0]} Ã— {grid[1]}"
+            f"Selection: {rect[2] - rect[0]} × {rect[3] - rect[1]} px"
+            f" | Grid: {grid[0]} × {grid[1]}"
             f" | Tiles: {len(tiles)}"
             f" | {message}"
         )
@@ -775,6 +840,8 @@ class PanoramaPreview(QDialog):
             self.scene.sceneRect(),
             Qt.AspectRatioMode.KeepAspectRatio,
         )
+
+
 
 
 

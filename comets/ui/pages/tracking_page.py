@@ -35,6 +35,15 @@ from comets.services.connection_manager import (
     resolve_connection,
 )
 
+from comets.services.mosaic_service import (
+    H_FOV,
+    V_FOV,
+    TELE_H_FOV,
+    TELE_V_FOV,
+    TELE_BORESIGHT_OFFSET_X,
+    TELE_BORESIGHT_OFFSET_Y,
+)
+
 
 class VideoLabel(QLabel):
     clicked = Signal(int, int)
@@ -687,7 +696,34 @@ class TrackingPage(QWidget):
         if self._wide_image is None:
             return
 
-        display_image = self._wide_image
+        display_image = self._wide_image.copy()
+
+        frame_width = display_image.width()
+        frame_height = display_image.height()
+
+        tele_width = frame_width * TELE_H_FOV / H_FOV
+        tele_height = frame_height * TELE_V_FOV / V_FOV
+
+        tele_center_x = (
+            frame_width / 2 + TELE_BORESIGHT_OFFSET_X
+        )
+        tele_center_y = (
+            frame_height / 2 + TELE_BORESIGHT_OFFSET_Y
+        )
+
+        painter = QPainter(display_image)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor(0, 255, 255), 2))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRect(
+            QRectF(
+                tele_center_x - tele_width / 2,
+                tele_center_y - tele_height / 2,
+                tele_width,
+                tele_height,
+            )
+        )
+        painter.end()
 
         if (
             result is not None
@@ -695,7 +731,7 @@ class TrackingPage(QWidget):
             and (result.active or result.lost)
         ):
             display_image = self._draw_tracking_overlay(
-                self._wide_image,
+                display_image,
                 result.box,
                 result.status,
             )
