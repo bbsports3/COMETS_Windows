@@ -244,6 +244,36 @@ class TrackingServiceTests(unittest.TestCase):
                 self.assertEqual(result.box, original_box)
 
 
+    def test_tracker_update_exceptions_trigger_recovery_without_crashing(self):
+        frame = np.zeros((480, 640, 3), dtype=np.uint8)
+        update_errors = (
+            cv2.error("simulated OpenCV tracker failure"),
+            RuntimeError("simulated tracker runtime failure"),
+        )
+
+        for error in update_errors:
+            with self.subTest(error=type(error).__name__):
+                service = self.make_appearance_service()
+                original_box = service.last_good_box
+                service.tracker.update.side_effect = error
+
+                with patch.object(
+                    service, "_attempt_reacquire",
+                    return_value=(False, None, 0.20)
+                ) as reacquire, patch(
+                    "comets.services.tracking_service.time.monotonic",
+                    return_value=101.0
+                ):
+                    result = service._update_tracking(frame)
+
+                reacquire.assert_called_once_with(frame)
+                self.assertTrue(service.tracking)
+                self.assertTrue(result.active)
+                self.assertEqual(result.status, "Searching for target")
+                self.assertEqual(service.last_good_box, original_box)
+                self.assertEqual(result.box, original_box)
+
+
     def test_reacquisition_is_rejected_when_new_tracker_initialization_fails(self):
         service = self.make_lost_service()
         original_tracker = service.tracker
