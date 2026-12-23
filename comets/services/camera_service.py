@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import time
@@ -23,60 +22,81 @@ class _StreamWorker(QThread):
 
     def run(self):
         retry_delay = 1.0
+        camera_label = self.camera_name.capitalize()
 
         while not self._stop_requested:
+            capture = None
+            opened = False
+            stream_error = None
+
             self.status_changed.emit(
                 f"Connecting to {self.camera_name} camera..."
             )
 
-            # Match the original working DWARF tracker initialization.
-            capture = cv2.VideoCapture(self.url, cv2.CAP_FFMPEG)
+            try:
+                # Match the original working DWARF tracker initialization.
+                capture = cv2.VideoCapture(self.url, cv2.CAP_FFMPEG)
+                opened = capture.isOpened()
 
-            if not capture.isOpened():
-                capture.release()
+                if not opened:
+                    self.status_changed.emit(
+                        f"{camera_label} camera unavailable. Retrying..."
+                    )
+                else:
+                    self.status_changed.emit(
+                        f"{camera_label} camera live"
+                    )
 
-                if self._stop_requested:
-                    break
+                    while not self._stop_requested:
+                        ok, frame = capture.read()
 
+                        if not ok or frame is None:
+                            break
+
+                        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                        height, width, channels = rgb.shape
+
+                        image = QImage(
+                            rgb.data,
+                            width,
+                            height,
+                            channels * width,
+                            QImage.Format.Format_RGB888,
+                        ).copy()
+
+                        self.frame_ready.emit(image)
+
+            except Exception as exc:
+                stream_error = exc
+
+            finally:
+                if capture is not None:
+                    try:
+                        capture.release()
+                    except Exception as exc:
+                        print(
+                            f"{camera_label} CAMERA RELEASE ERROR: "
+                            f"{type(exc).__name__}: {exc}"
+                        )
+
+            if self._stop_requested:
+                break
+
+            if stream_error is not None:
                 self.status_changed.emit(
-                    f"{self.camera_name.capitalize()} camera unavailable. Retrying..."
+                    f"{camera_label} camera error "
+                    f"({type(stream_error).__name__}: {stream_error}). "
+                    "Reconnecting..."
                 )
-                self._wait_before_retry(retry_delay)
-                continue
-
-            self.status_changed.emit(
-                f"{self.camera_name.capitalize()} camera live"
-            )
-
-            while not self._stop_requested:
-                ok, frame = capture.read()
-
-                if not ok or frame is None:
-                    break
-
-                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                height, width, channels = rgb.shape
-
-                image = QImage(
-                    rgb.data,
-                    width,
-                    height,
-                    channels * width,
-                    QImage.Format.Format_RGB888,
-                ).copy()
-
-                self.frame_ready.emit(image)
-
-            capture.release()
-
-            if not self._stop_requested:
+            elif opened:
                 self.status_changed.emit(
-                    f"{self.camera_name.capitalize()} stream interrupted. Reconnecting..."
+                    f"{camera_label} stream interrupted. Reconnecting..."
                 )
-                self._wait_before_retry(retry_delay)
+
+            self._wait_before_retry(retry_delay)
 
         self.status_changed.emit(
-            f"{self.camera_name.capitalize()} camera stopped"
+            f"{camera_label} camera stopped"
         )
 
     def _wait_before_retry(self, seconds: float):
