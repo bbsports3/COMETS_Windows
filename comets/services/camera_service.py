@@ -16,6 +16,10 @@ class _StreamWorker(QThread):
         self.url = url
         self.camera_name = camera_name
         self._stop_requested = False
+        # Bound queued Qt image events; the wide feed drives tracking while
+        # the telephoto PiP only needs a lightweight preview.
+        self._frame_interval = 1.0 / (12 if camera_name == "wide" else 6)
+        self._last_frame_emit = 0.0
 
     def stop(self):
         self._stop_requested = True
@@ -52,6 +56,11 @@ class _StreamWorker(QThread):
 
                         if not ok or frame is None:
                             break
+
+                        now = time.monotonic()
+                        if now - self._last_frame_emit < self._frame_interval:
+                            continue
+                        self._last_frame_emit = now
 
                         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                         height, width, channels = rgb.shape
