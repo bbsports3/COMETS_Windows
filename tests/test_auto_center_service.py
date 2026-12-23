@@ -96,6 +96,45 @@ class AutoCenterServiceTests(unittest.TestCase):
         self.assertFalse(self.service.motor_active)
         self.assertIsNone(self.service.active_direction)
 
+    def test_search_pause_clears_stale_follow_state_but_keeps_auto_center_armed(self):
+        self.service.enable()
+        self.service.update(80, 0)
+        self.service.follow_active = True
+        self.service.target_velocity = (35.0, -12.0)
+        self.service.follow_previous_error = {"x": 40.0, "y": -15.0}
+        self.service.follow_integral = {"x": 90.0, "y": -30.0}
+        self.service.idle_motion_samples.append((self.clock(), 10.0, 20.0))
+
+        self.service.pause_for_search()
+
+        self.assertTrue(self.service.enabled)
+        self.assertFalse(self.service.motor_active)
+        self.assertFalse(self.service.follow_active)
+        self.assertFalse(self.service.follow_probe_completed)
+        self.assertEqual(self.service.target_velocity, (0.0, 0.0))
+        self.assertEqual(self.service.follow_previous_error, {"x": None, "y": None})
+        self.assertEqual(self.service.follow_integral, {"x": 0.0, "y": 0.0})
+        self.assertEqual(len(self.service.idle_motion_samples), 0)
+
+    def test_reacquisition_reset_stops_motor_and_clears_motion_history(self):
+        self.service.enable()
+        self.service.update(80, 0)
+        self.service.follow_active = True
+        self.service.target_velocity = (28.0, 8.0)
+        self.service.follow_previous_error = {"x": 32.0, "y": 9.0}
+        self.service.follow_integral = {"x": 60.0, "y": 20.0}
+        stops_before = self.telescope.stops
+
+        self.service.reset_motion_state()
+
+        self.assertGreater(self.telescope.stops, stops_before)
+        self.assertFalse(self.service.motor_active)
+        self.assertFalse(self.service.follow_active)
+        self.assertEqual(self.service.target_velocity, (0.0, 0.0))
+        self.assertEqual(self.service.follow_previous_error, {"x": None, "y": None})
+        self.assertEqual(self.service.follow_integral, {"x": 0.0, "y": 0.0})
+        self.assertEqual(self.service.follow_previous_time, 0.0)
+
     def test_optical_flow_estimator_accepts_clean_frames(self):
         rng = np.random.default_rng(7)
         frame = rng.integers(0, 255, (240, 320, 3), dtype=np.uint8)
