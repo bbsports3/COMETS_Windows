@@ -47,6 +47,7 @@ class TrackingResult:
     lost: bool = False
     recovered: bool = False
     frame: Optional[np.ndarray] = field(default=None, repr=False, compare=False)
+    display_image: object = field(default=None, repr=False, compare=False)
 
 
 class TrackingService:
@@ -97,7 +98,9 @@ class TrackingService:
         if frame is None or frame.size == 0:
             return self.result
 
-        self.latest_frame = frame.copy()
+        # Frames are immutable after submission; retain the reference to avoid
+        # copying a full-resolution image on every tracking update.
+        self.latest_frame = frame
 
         if not self.tracking:
             return self.result
