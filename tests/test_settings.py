@@ -4,6 +4,20 @@ from pathlib import Path
 from comets.config.settings import AppSettings, load_settings, save_settings
 
 class SettingsTests(unittest.TestCase):
+    def test_camera_preferences_round_trip(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "settings.json"
+            settings = AppSettings(
+                camera_filter="duo-band",
+                camera_gain=63,
+                camera_configured=True,
+            )
+            save_settings(settings, path)
+            loaded = load_settings(path)
+            self.assertEqual(loaded.camera_filter, "duo-band")
+            self.assertEqual(loaded.camera_gain, 63)
+            self.assertTrue(loaded.camera_configured)
+
     def test_save_and_load(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "settings.json"
