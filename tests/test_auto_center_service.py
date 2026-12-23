@@ -328,7 +328,7 @@ class AutoCenterServiceTests(unittest.TestCase):
         self.assertEqual(self.telescope.moves[-1][0], "right")
         self.assertEqual(self.service.pulse_until, 0.0)
         self.assertGreaterEqual(self.telescope.moves[-1][1], 0.045)
-        self.assertLessEqual(self.telescope.moves[-1][1], 0.12)
+        self.assertLessEqual(self.telescope.moves[-1][1], self.service.AUTO_MAX_STRENGTH)
 
     def test_proportional_strength_decreases_as_target_approaches_center(self):
         self.service.enable()
@@ -342,7 +342,7 @@ class AutoCenterServiceTests(unittest.TestCase):
         near_strength = self.telescope.moves[-1][1]
 
         self.assertGreater(far_strength, near_strength)
-        self.assertLessEqual(far_strength, 0.12)
+        self.assertLessEqual(far_strength, self.service.AUTO_MAX_STRENGTH)
         self.assertGreaterEqual(near_strength, 0.045)
 
     def test_restart_deadband_holds_without_moving(self):
