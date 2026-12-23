@@ -1001,8 +1001,14 @@ class TrackingPage(QWidget):
                 "Target selected. Tracking..."
             )
         else:
-            self._target_selected = False
-            self.select_button.setText("SELECT TARGET")
+            self._target_selected = bool(
+                self._tracking_result is not None
+                and (self._tracking_result.active or self._tracking_result.lost)
+                and self._tracking_result.box is not None
+            )
+            self.select_button.setText(
+                "REMOVE TARGET" if self._target_selected else "SELECT TARGET"
+            )
             self.tracking_status.setText(
                 "Target selection failed. Try another point."
             )
@@ -1016,14 +1022,15 @@ class TrackingPage(QWidget):
         self._target_selected = False
         self.auto_center.disable()
         self._auto_search_paused = False
-        self._refresh_auto_button()
-        self.stop_tracking_requested.emit()
 
         # Clear the overlay immediately while the worker stops asynchronously.
         self._tracking_result = None
+        self._refresh_auto_button()
+        self.stop_tracking_requested.emit()
         self.select_button.setText("SELECT TARGET")
         self.tracking_status.setText("Target removed.")
         self._update_wide_display(None)
+
     def show_tele_frame(self, image: QImage):
         # Store the newest preview; the display timer paints it at a bounded rate.
         self._tele_image = image
