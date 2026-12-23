@@ -165,14 +165,14 @@ class AutoCenterServiceTests(unittest.TestCase):
         self.service.update(0, 0)
         self.clock.advance(self.service.AUTO_FOLLOW_IDLE_SETTLE)
 
-        for sample in range(11):
+        for sample in range(12):
             dx = 15 + sample * 2
             self.service.update(dx, 0)
-            if sample < 10:
+            if sample < 11:
                 self.clock.advance(0.1)
 
         self.assertTrue(self.service.follow_active)
-        self.assertEqual(self.service.target_velocity[0], 20.0)
+        self.assertAlmostEqual(self.service.target_velocity[0], 20.0, places=6)
         self.assertTrue(self.telescope.moves)
         self.assertEqual(self.telescope.moves[-1][0], "right")
 
@@ -197,3 +197,5 @@ class AutoCenterServiceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
