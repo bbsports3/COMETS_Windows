@@ -42,6 +42,24 @@ class WideDigitalZoomTests(unittest.TestCase):
             (479, 359),
         )
 
+    def test_panned_zoom_maps_display_center_to_selected_source_center(self):
+        self.assertEqual(
+            TrackingPage._display_to_source_position(
+                320, 240, 640, 480, 640, 480, 2, 100, 350
+            ),
+            (100, 350),
+        )
+
+    def test_panned_crop_stays_inside_source_frame_edges(self):
+        self.assertEqual(
+            TrackingPage._wide_crop_rect(640, 480, 4, 0, 0),
+            (0, 0, 160, 120),
+        )
+        self.assertEqual(
+            TrackingPage._wide_crop_rect(640, 480, 4, 640, 480),
+            (480, 360, 160, 120),
+        )
+
     def test_letterboxed_area_does_not_select_a_source_pixel(self):
         self.assertIsNone(
             TrackingPage._display_to_source_position(
