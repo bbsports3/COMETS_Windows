@@ -152,21 +152,46 @@ class CameraService(QObject):
 
         return True
 
-    def stop(self):
+    def stop(self) -> bool:
         workers = (
-            self._wide_worker,
-            self._tele_worker,
+            ("wide", self._wide_worker),
+            ("telephoto", self._tele_worker),
         )
 
-        for worker in workers:
+        # Request both streams to stop before waiting for either one.
+        for _name, worker in workers:
             if worker is not None and worker.isRunning():
                 worker.stop()
 
-        for worker in workers:
-            if worker is not None and worker.isRunning():
-                worker.wait(7000)
+        still_running = []
+        for name, worker in workers:
+            if worker is None:
+                continue
 
-        self._wide_worker = None
-        self._tele_worker = None
+            if worker.isRunning() and not worker.wait(7000):
+                still_running.append((name, worker))
+            elif worker.isRunning():
+                # Defensive check in case a custom/fake worker reports an
+                # inconsistent wait result.
+                still_running.append((name, worker))
+
+        # Keep ownership of any thread that did not stop. Dropping the last
+        # reference to a running QThread can crash the application.
+        self._wide_worker = next(
+            (worker for name, worker in still_running if name == "wide"),
+            None,
+        )
+        self._tele_worker = next(
+            (worker for name, worker in still_running if name == "telephoto"),
+            None,
+        )
+
+        if still_running:
+            names = ", ".join(name for name, _worker in still_running)
+            self.status_changed.emit(
+                f"Camera shutdown timed out; still waiting for {names} stream"
+            )
+            return False
 
         self.status_changed.emit("Camera stopped")
+        return True
