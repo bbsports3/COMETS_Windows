@@ -32,6 +32,8 @@ class MainWindow(QMainWindow):
         self.settings = settings
         self.services = services
         self._connected_host = None
+        self._mosaic_pending_connection = None
+        self._mosaic_auto_start_pending = False
         self._closing = False
         self._shutdown_complete = False
 
@@ -154,6 +156,117 @@ class MainWindow(QMainWindow):
 
     def show_page(self, name: str):
         self.stack.setCurrentWidget(self.pages[name])
+        if name == "mosaic":
+            self._ensure_mosaic_live()
+
+    def _ensure_mosaic_live(self):
+        """Connect the Mini and start both camera streams when Mosaic is opened."""
+        if self._mosaic_auto_start_pending:
+            self.pages["mosaic"].set_connection_status(
+                "Connecting to DWARF Mini and starting cameras..."
+            )
+            return
+
+        camera = self.services.camera
+        wide_worker = camera._wide_worker
+        if wide_worker is not None and wide_worker.isRunning():
+            self.pages["mosaic"].set_connection_status(
+                "Live camera already running."
+            )
+            return
+
+        self.pages["mosaic"].set_connection_status(
+            "Checking DWARF Mini network connection..."
+        )
+
+        mode_map = {
+            "auto": ConnectionMode.AUTO,
+            "home": ConnectionMode.STA,
+            "hotspot": ConnectionMode.AP,
+        }
+        preferred = mode_map.get(self.settings.active_network)
+        if preferred is None:
+            self.pages["mosaic"].set_connection_status(
+                "Invalid preferred network setting. Check SETTINGS."
+            )
+            return
+
+        try:
+            result = resolve_connection(
+                ConnectionSettings(
+                    home_wifi_ip=self.settings.home_dwarf_ip,
+                    hotspot_ip=self.settings.hotspot_dwarf_ip,
+                    preferred_connection=preferred,
+                    timeout_seconds=1.5,
+                )
+            )
+        except (ValueError, OSError) as exc:
+            self.pages["mosaic"].set_connection_status(
+                f"Connection check failed: {exc}"
+            )
+            return
+
+        if not result.connected or not result.host:
+            self.pages["mosaic"].set_connection_status(result.message)
+            return
+
+        self._connected_host = result.host
+        self._mosaic_pending_connection = result
+        self._mosaic_auto_start_pending = True
+        self.status_strip.set_network(result.host, result.mode.value)
+
+        telescope_status = self.services.telescope.status()
+        if telescope_status.state == ConnectionState.CONNECTED:
+            self._start_mosaic_camera()
+            return
+
+        if telescope_status.state == ConnectionState.CONNECTING:
+            self.pages["mosaic"].set_connection_status(
+                "Waiting for the DWARF Mini SDK connection..."
+            )
+            return
+
+        self.pages["mosaic"].set_connection_status(
+            f"{result.message} Connecting to telescope SDK..."
+        )
+        if not self.services.telescope.connect(result.host):
+            self._mosaic_auto_start_pending = False
+            self._mosaic_pending_connection = None
+            self.pages["mosaic"].set_connection_status(
+                "Could not start the telescope SDK connection."
+            )
+
+    def _start_mosaic_camera(self):
+        if not self._mosaic_auto_start_pending:
+            return
+
+        result = self._mosaic_pending_connection
+        if result is None:
+            self._mosaic_auto_start_pending = False
+            self.pages["mosaic"].set_connection_status(
+                "Camera startup cancelled: connection details unavailable."
+            )
+            return
+
+        camera = self.services.camera
+        wide_worker = camera._wide_worker
+        if wide_worker is not None and wide_worker.isRunning():
+            self._mosaic_auto_start_pending = False
+            self.pages["mosaic"].set_connection_status(
+                "Live camera already running."
+            )
+            return
+
+        self.pages["mosaic"].set_connection_status(
+            "SDK connected. Opening wide and telephoto cameras..."
+        )
+        if camera.start(result.wide_rtsp_url, result.tele_rtsp_url):
+            self._mosaic_auto_start_pending = False
+        else:
+            self._mosaic_auto_start_pending = False
+            self.pages["mosaic"].set_connection_status(
+                "Camera service could not be started."
+            )
 
     def connect_to_dwarf(self):
         current = self.services.telescope.status()
@@ -245,6 +358,19 @@ class MainWindow(QMainWindow):
             ConnectionState.OFFLINE,
         ):
             self.pages["home"].connect_button.setEnabled(True)
+
+        if self._mosaic_auto_start_pending:
+            if status.state == ConnectionState.CONNECTED:
+                self._start_mosaic_camera()
+            elif status.state in (
+                ConnectionState.ERROR,
+                ConnectionState.OFFLINE,
+            ):
+                self._mosaic_auto_start_pending = False
+                self._mosaic_pending_connection = None
+                self.pages["mosaic"].set_connection_status(
+                    f"SDK connection failed: {status.message}"
+                )
 
         if self._closing:
             QTimer.singleShot(0, self._poll_shutdown)
