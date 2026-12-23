@@ -701,6 +701,7 @@ class TrackingPage(QWidget):
             self._on_joystick_released()
             self.select_button.setEnabled(False)
             self.stop_tracking_requested.emit()
+            self._refresh_recording_controls()
 
     def _toggle_recording(self):
         if self.recording.is_busy:
