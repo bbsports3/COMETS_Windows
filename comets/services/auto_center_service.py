@@ -19,8 +19,10 @@ class AutoCenterService:
     AUTO_MIN_STRENGTH = 0.045
     AUTO_MAX_STRENGTH = 0.18
     AUTO_FULL_SPEED_ERROR = 140
-    AUTO_CONTINUOUS_ERROR = 30
-    AUTO_CONTINUOUS_EXIT_ERROR = 45
+    # Begin pulse-based precision correction before the target reaches the
+    # telephoto center. The wider exit threshold prevents mode chatter.
+    AUTO_CONTINUOUS_ERROR = 75
+    AUTO_CONTINUOUS_EXIT_ERROR = 95
     AUTO_PRECISION_MIN_STRENGTH = 0.075
     AUTO_PRECISION_MAX_STRENGTH = 0.13
     AUTO_PRECISION_MIN_PULSE_MS = 55
