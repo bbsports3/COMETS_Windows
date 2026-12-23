@@ -1,0 +1,13 @@
+Things i need to add:
+Boresight Calibration - fine tune and update parameters
+Tracking Confident and Recovery
+single shortcut i can run that launches two powershells and runs the commands
+how to make this work from my phone
+Manual on how to use the gui
+Manual on how to install and setup start to finish for a brand new computer/telescope
+	walk through finding IP addresses, DHCP vs static, what i need to install on PC, etc.
+
+
+
+node .\motor_control_diagonal_integrated.js
+.\.venv\Scripts\python.exe .\tracker_integrated.py
