@@ -204,6 +204,41 @@ class TrackingServiceTests(unittest.TestCase):
 
 
 
+    def test_invalid_tracker_boxes_trigger_recovery_without_replacing_last_good_box(self):
+        frame = np.zeros((480, 640, 3), dtype=np.uint8)
+
+        invalid_boxes = (
+            (-1, 100, 20, 20),
+            (630, 100, 20, 20),
+            (100, 470, 20, 20),
+            (100, 100, 0, 20),
+        )
+
+        for invalid_box in invalid_boxes:
+            with self.subTest(box=invalid_box):
+                service = self.make_appearance_service()
+                service.tracker.update.return_value = (True, invalid_box)
+                original_box = service.last_good_box
+
+                with patch.object(
+                    service, "_check_target_appearance"
+                ) as appearance, patch.object(
+                    service, "_attempt_reacquire",
+                    return_value=(False, None, 0.20)
+                ) as reacquire, patch(
+                    "comets.services.tracking_service.time.monotonic",
+                    return_value=101.0
+                ):
+                    result = service._update_tracking(frame)
+
+                appearance.assert_not_called()
+                reacquire.assert_called_once_with(frame)
+                self.assertTrue(result.active)
+                self.assertEqual(result.status, "Searching for target")
+                self.assertEqual(service.last_good_box, original_box)
+                self.assertEqual(result.box, original_box)
+
+
     def test_reacquisition_is_rejected_when_new_tracker_initialization_fails(self):
         service = self.make_lost_service()
         original_tracker = service.tracker
