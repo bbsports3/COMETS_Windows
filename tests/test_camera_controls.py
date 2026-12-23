@@ -1,0 +1,55 @@
+import unittest
+from unittest.mock import patch
+
+from comets.config.settings import AppSettings
+from comets.services.telescope_service import TelescopeService
+
+
+class CameraCommandTests(unittest.TestCase):
+    def setUp(self):
+        self.service = TelescopeService(AppSettings())
+        self.connected = patch.object(self.service, "is_connected", return_value=True)
+        self.connected.start()
+        self.addCleanup(self.connected.stop)
+        self.sent = patch.object(self.service, "_send_command", return_value=True)
+        self.mock_send = self.sent.start()
+        self.addCleanup(self.sent.stop)
+
+    def test_manual_focus_direction_is_forwarded(self):
+        self.assertTrue(self.service.camera_focus_start(0))
+        self.mock_send.assert_called_with({
+            "action": "camera_focus_start",
+            "direction": 0,
+        })
+
+    def test_invalid_focus_direction_is_rejected(self):
+        self.assertFalse(self.service.camera_focus_start(2))
+        self.mock_send.assert_not_called()
+
+    def test_filter_selection_is_validated(self):
+        self.assertTrue(self.service.set_camera_filter("duo-band"))
+        self.mock_send.assert_called_with({
+            "action": "camera_set_filter",
+            "filter": "duo-band",
+        })
+        self.mock_send.reset_mock()
+        self.assertFalse(self.service.set_camera_filter("clear"))
+        self.mock_send.assert_not_called()
+
+    def test_gain_range_is_validated(self):
+        self.assertTrue(self.service.set_camera_gain(80))
+        self.mock_send.assert_called_with({
+            "action": "camera_set_gain",
+            "value": 80,
+        })
+        self.mock_send.reset_mock()
+        self.assertFalse(self.service.set_camera_gain(101))
+        self.mock_send.assert_not_called()
+
+    def test_autofocus_command(self):
+        self.assertTrue(self.service.camera_autofocus())
+        self.mock_send.assert_called_with({"action": "camera_autofocus"})
+
+
+if __name__ == "__main__":
+    unittest.main()
