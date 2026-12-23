@@ -212,6 +212,11 @@ class TrackingServiceTests(unittest.TestCase):
             (630, 100, 20, 20),
             (100, 470, 20, 20),
             (100, 100, 0, 20),
+            (float("nan"), 100, 20, 20),
+            (float("inf"), 100, 20, 20),
+            (100, 100, float("nan"), 20),
+            (100, 100, 20),
+            None,
         )
 
         for invalid_box in invalid_boxes:
