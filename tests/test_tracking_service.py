@@ -1,5 +1,6 @@
 
 import unittest
+from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
@@ -16,6 +17,18 @@ class TrackingServiceTests(unittest.TestCase):
         frame[190:250, object_x:object_x + 60] = texture
 
         return frame
+
+    @staticmethod
+    def make_lost_service():
+        service = TrackingService()
+        service.tracking = True
+        service.tracker = Mock()
+        service.tracker.update.return_value = (False, None)
+        service.target_template = np.ones((20, 20), dtype=np.uint8)
+        service.last_good_box = (100, 100, 20, 20)
+        service.lost_since = 100.0
+        service.tracking_confidence = 0.6
+        return service
 
     def test_select_track_and_stop_target(self):
         rng = np.random.default_rng(42)
@@ -79,6 +92,45 @@ class TrackingServiceTests(unittest.TestCase):
         self.assertFalse(service.tracking)
         self.assertIsNone(service.target_template)
         self.assertIsNone(service.last_good_box)
+
+    def test_temporary_target_loss_keeps_tracking_in_search_mode(self):
+        service = self.make_lost_service()
+        frame = np.zeros((480, 640, 3), dtype=np.uint8)
+
+        with patch(
+            "comets.services.tracking_service.time.monotonic",
+            return_value=101.5
+        ), patch.object(
+            service, "_attempt_reacquire", return_value=(False, None, 0.25)
+        ):
+            result = service._update_tracking(frame)
+
+        self.assertTrue(service.tracking)
+        self.assertTrue(result.active)
+        self.assertFalse(result.lost)
+        self.assertEqual(result.status, "Searching for target")
+        self.assertEqual(result.box, service.last_good_box)
+        self.assertAlmostEqual(result.recovery_score, 0.25)
+
+    def test_recovery_timeout_stops_tracking_and_reports_target_lost(self):
+        service = self.make_lost_service()
+        frame = np.zeros((480, 640, 3), dtype=np.uint8)
+
+        with patch(
+            "comets.services.tracking_service.time.monotonic",
+            return_value=103.1
+        ), patch.object(
+            service, "_attempt_reacquire", return_value=(False, None, 0.10)
+        ):
+            result = service._update_tracking(frame)
+
+        self.assertFalse(service.tracking)
+        self.assertIsNone(service.tracker)
+        self.assertIsNone(service.target_template)
+        self.assertIsNone(service.last_good_box)
+        self.assertFalse(result.active)
+        self.assertTrue(result.lost)
+        self.assertEqual(result.status, "Target lost")
 
 
 if __name__ == "__main__":
