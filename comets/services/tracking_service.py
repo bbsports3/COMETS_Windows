@@ -522,7 +522,14 @@ class TrackingService:
     def _update_tracking(self, frame):
         now = time.monotonic()
 
-        success, box = self.tracker.update(frame)
+        try:
+            success, box = self.tracker.update(frame)
+        except Exception as exc:
+            print(
+                "TRACKING UPDATE ERROR: "
+                f"{type(exc).__name__}: {exc}"
+            )
+            success, box = False, None
 
         appearance_score = -1.0
 
