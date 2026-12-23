@@ -294,9 +294,9 @@ class AutoCenterServiceTests(unittest.TestCase):
             self.service.AUTO_FOLLOW_REVERSAL_CONFIRMATIONS,
         )
         self.assertLess(self.service.target_velocity[0], 40.0)
-        self.assertAlmostEqual(self.service.target_velocity[0], 35.2, places=6)
+        self.assertAlmostEqual(self.service.target_velocity[0], 32.8, places=6)
 
-    def test_motor_direction_reversal_requires_three_confirmations(self):
+    def test_motor_direction_reversal_requires_two_confirmations(self):
         self.service.enable()
         self.service.follow_active = True
         self.service.follow_previous_time = self.clock()
@@ -304,7 +304,7 @@ class AutoCenterServiceTests(unittest.TestCase):
         self.service.target_velocity = (-100.0, 0.0)
         self.service.follow_command_sign["x"] = 1
 
-        expected_directions = ("right", "right", "left")
+        expected_directions = ("right", "left", "left")
         for expected in expected_directions:
             self.clock.advance(0.05)
             self.service._update_follow(
