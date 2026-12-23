@@ -340,6 +340,74 @@ class AutoCenterServiceTests(unittest.TestCase):
         self.assertTrue(self.telescope.moves)
         self.assertEqual(self.telescope.moves[-1][0], "right")
 
+    def test_large_follow_error_clears_follow_history_and_hands_off_to_centering(self):
+        self.service.enable()
+        self.service.follow_active = True
+        self.service.follow_probe_completed = True
+        self.service.follow_previous_time = self.clock()
+        self.service.follow_previous_error = {"x": 20.0, "y": 5.0}
+        self.service.follow_filtered_rate = {"x": 12.0, "y": -4.0}
+        self.service.follow_integral = {"x": 80.0, "y": -30.0}
+        self.service.follow_reversal_candidate = {"x": -1, "y": 1}
+        self.service.follow_reversal_count = {"x": 1, "y": 1}
+        self.service.follow_command_sign = {"x": -1, "y": 1}
+        self.service.follow_command_candidate = {"x": 1, "y": -1}
+        self.service.follow_command_count = {"x": 2, "y": 2}
+        self.service.target_velocity = (40.0, -15.0)
+
+        self.service.update(200, 0)
+
+        self.assertFalse(self.service.follow_active)
+        self.assertEqual(self.service.follow_previous_time, 0.0)
+        self.assertEqual(self.service.follow_previous_error, {"x": None, "y": None})
+        self.assertEqual(self.service.follow_filtered_rate, {"x": 0.0, "y": 0.0})
+        self.assertEqual(self.service.follow_integral, {"x": 0.0, "y": 0.0})
+        self.assertEqual(self.service.follow_reversal_candidate, {"x": 0, "y": 0})
+        self.assertEqual(self.service.follow_reversal_count, {"x": 0, "y": 0})
+        self.assertEqual(self.service.follow_command_sign, {"x": 0, "y": 0})
+        self.assertEqual(self.service.follow_command_candidate, {"x": 0, "y": 0})
+        self.assertEqual(self.service.follow_command_count, {"x": 0, "y": 0})
+        self.assertTrue(self.service.motor_active)
+        self.assertEqual(self.telescope.moves[-1][0], "right")
+        self.assertTrue(
+            any("handing back to centering" in message.lower()
+                for message in self.logs)
+        )
+
+    def test_follow_can_be_reestablished_after_large_error_recovery(self):
+        self.service.enable()
+        self.service.follow_active = True
+        self.service.follow_probe_completed = True
+        self.service.follow_previous_time = self.clock()
+        self.service.follow_previous_error = {"x": 20.0, "y": 0.0}
+        self.service.target_velocity = (30.0, 0.0)
+
+        # A tracking jump exits follow mode and hands control to centering.
+        self.service.update(200, 0)
+        self.assertFalse(self.service.follow_active)
+        self.assertTrue(self.service.motor_active)
+
+        # Returning to center stops stationary correction; the next frame
+        # starts a fresh motion probe rather than reusing stale follow history.
+        self.service.update(0, 0)
+        self.assertFalse(self.service.motor_active)
+        self.service.update(0, 0)
+        self.assertGreater(self.service.follow_probe_until, self.clock())
+        self.assertEqual(self.service.target_velocity, (0.0, 0.0))
+
+        self.clock.advance(self.service.AUTO_FOLLOW_IDLE_SETTLE)
+        for sample in range(12):
+            self.service.update(15 + sample * 2, 0)
+            if sample < 11:
+                self.clock.advance(0.1)
+
+        self.assertTrue(self.service.follow_active)
+        self.assertAlmostEqual(self.service.target_velocity[0], 20.0, places=6)
+        self.assertTrue(
+            any("moving-target follow detected" in message.lower()
+                for message in self.logs)
+        )
+
     def test_follow_returns_to_stationary_mode_after_target_quiets(self):
         self.service.enable()
         self.service.follow_active = True
