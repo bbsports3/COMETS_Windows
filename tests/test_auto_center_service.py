@@ -325,7 +325,7 @@ class AutoCenterServiceTests(unittest.TestCase):
         self.assertTrue(self.service.motor_active)
         self.assertTrue(self.service.continuous_active)
         self.assertFalse(self.service.precision_active)
-        self.assertEqual(self.telescope.moves[-1][0], "right")
+        self.assertEqual(self.telescope.moves[-1][0], "up_right")
         self.assertEqual(self.service.pulse_until, 0.0)
         self.assertGreaterEqual(self.telescope.moves[-1][1], 0.045)
         self.assertLessEqual(self.telescope.moves[-1][1], self.service.AUTO_MAX_STRENGTH)
