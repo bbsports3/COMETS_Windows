@@ -109,6 +109,25 @@ class AutoCenterServiceTests(unittest.TestCase):
         self.assertAlmostEqual(motion[0], 2.0, delta=1.0)
 
 
+    def test_optical_flow_estimator_normalizes_motion_for_zoom(self):
+        rng = np.random.default_rng(17)
+        frame = rng.integers(0, 255, (240, 320, 3), dtype=np.uint8)
+        shifted = np.roll(frame, 4, axis=1)
+
+        self.service._estimate_background_motion(
+            frame, (140, 100, 40, 40), zoom=2
+        )
+        motion, points = self.service._estimate_background_motion(
+            shifted, (144, 100, 40, 40), zoom=2
+        )
+
+        self.assertIsNotNone(motion)
+        self.assertGreaterEqual(
+            points, self.service.AUTO_FOLLOW_BACKGROUND_MIN_POINTS
+        )
+        self.assertAlmostEqual(motion[0], 2.0, delta=1.0)
+
+
     def test_precision_correction_uses_short_pulse_and_settle_delay(self):
         self.service.enable()
         self.service.follow_probe_completed = True
