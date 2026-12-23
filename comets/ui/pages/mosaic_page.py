@@ -731,11 +731,10 @@ class MosaicPage(QWidget):
         )
 
 
-    def shutdown(self):
+    def shutdown(self) -> bool:
+        """Report whether the stitch worker has finished without blocking UI."""
         worker = self.stitch_worker
-        if worker is not None and worker.isRunning():
-            print("Waiting for mosaic stitching to finish before closing COMETS...")
-            worker.wait()
+        return worker is None or not worker.isRunning()
 
 class PanoramaGraphicsView(QGraphicsView):
     def __init__(self, scene, parent=None):
