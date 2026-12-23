@@ -2,7 +2,7 @@
 import math
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 import cv2
@@ -46,6 +46,7 @@ class TrackingResult:
     recovery_score: float = 0.0
     lost: bool = False
     recovered: bool = False
+    frame: Optional[np.ndarray] = field(default=None, repr=False, compare=False)
 
 
 class TrackingService:
@@ -101,7 +102,9 @@ class TrackingService:
         if not self.tracking:
             return self.result
 
-        return self._update_tracking(frame)
+        result = self._update_tracking(frame)
+        result.frame = frame
+        return result
 
     def start_tracking(self, x: int, y: int) -> bool:
         """Select a target using coordinates in the original camera frame."""
@@ -173,7 +176,8 @@ class TrackingService:
             active=True,
             status=f"Tracking ({method})",
             box=self.last_good_box,
-            confidence=1.0
+            confidence=1.0,
+            frame=frame
         )
 
         print(
