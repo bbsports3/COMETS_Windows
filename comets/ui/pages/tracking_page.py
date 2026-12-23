@@ -233,9 +233,9 @@ class TrackingPage(QWidget):
         self.tracking = tracking
         self._tracking_result = None
         self.auto_center = AutoCenterService(telescope)
-        # Keep the validated stationary centering controller active.
-        # Moving-target follow remains disabled pending performance and stability fixes.
-        self.auto_center.moving_target_follow_enabled = False
+        # Keep stationary centering as the acquisition and fallback controller.
+        # Enable the gated moving-target follow experiment after the latest flow optimizations.
+        self.auto_center.moving_target_follow_enabled = True
         self._auto_search_paused = False
         self._shutdown_requested = False
 
