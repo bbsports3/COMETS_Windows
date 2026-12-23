@@ -170,10 +170,6 @@ class CameraService(QObject):
 
             if worker.isRunning() and not worker.wait(7000):
                 still_running.append((name, worker))
-            elif worker.isRunning():
-                # Defensive check in case a custom/fake worker reports an
-                # inconsistent wait result.
-                still_running.append((name, worker))
 
         # Keep ownership of any thread that did not stop. Dropping the last
         # reference to a running QThread can crash the application.
