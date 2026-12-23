@@ -4,7 +4,7 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-from comets.services.camera_service import _StreamWorker
+from comets.services.camera_service import CameraService, _StreamWorker
 
 
 class CameraStreamWorkerTests(unittest.TestCase):
@@ -15,6 +15,46 @@ class CameraStreamWorkerTests(unittest.TestCase):
         worker.status_changed.connect(statuses.append)
         worker.run()
         return statuses
+
+
+    def test_service_stop_waits_for_workers_and_clears_stopped_references(self):
+        service = CameraService()
+        wide = Mock()
+        tele = Mock()
+        wide.isRunning.return_value = True
+        tele.isRunning.return_value = True
+        wide.wait.return_value = True
+        tele.wait.return_value = True
+        service._wide_worker = wide
+        service._tele_worker = tele
+        statuses = []
+        service.status_changed.connect(statuses.append)
+
+        self.assertTrue(service.stop())
+
+        wide.stop.assert_called_once_with()
+        tele.stop.assert_called_once_with()
+        wide.wait.assert_called_once_with(7000)
+        tele.wait.assert_called_once_with(7000)
+        self.assertIsNone(service._wide_worker)
+        self.assertIsNone(service._tele_worker)
+        self.assertEqual(statuses[-1], "Camera stopped")
+
+    def test_service_stop_retains_worker_that_times_out(self):
+        service = CameraService()
+        wide = Mock()
+        wide.isRunning.side_effect = [True, True, True]
+        wide.wait.return_value = False
+        service._wide_worker = wide
+        statuses = []
+        service.status_changed.connect(statuses.append)
+
+        self.assertFalse(service.stop())
+
+        wide.stop.assert_called_once_with()
+        wide.wait.assert_called_once_with(7000)
+        self.assertIs(service._wide_worker, wide)
+        self.assertIn("shutdown timed out", statuses[-1].lower())
 
     def test_read_exceptions_release_capture_and_retry_without_crashing(self):
         errors = (
