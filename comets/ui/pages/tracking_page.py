@@ -233,6 +233,7 @@ class TrackingPage(QWidget):
         self.tracking = tracking
         self._tracking_result = None
         self.auto_center = AutoCenterService(telescope)
+        self._auto_search_paused = False
 
         self._tracking_thread = QThread(self)
         self._tracking_worker = TrackingWorker(tracking)
@@ -600,6 +601,7 @@ class TrackingPage(QWidget):
             )
 
     def stop_camera(self):
+        self._auto_search_paused = False
         self.auto_center.disable()
         self._refresh_auto_button()
         self._pending_camera_start = False
@@ -634,6 +636,7 @@ class TrackingPage(QWidget):
         self.stream_status.setText(message)
 
         if message == "Camera stopped":
+            self._auto_search_paused = False
             self.auto_center.disable()
             self._refresh_auto_button()
             self.start_button.setEnabled(True)
@@ -690,6 +693,7 @@ class TrackingPage(QWidget):
     def _toggle_auto_center(self):
         if self.auto_center.enabled:
             self.auto_center.disable()
+            self._auto_search_paused = False
         else:
             result = self._tracking_result
             if (result is None or not result.active or result.box is None
@@ -703,11 +707,15 @@ class TrackingPage(QWidget):
         self._tracking_result = result
 
         if result.status == "Searching for target":
-            if self.auto_center.enabled:
+            if self.auto_center.enabled and not self._auto_search_paused:
                 self.auto_center.pause_for_search()
+                self._auto_search_paused = True
         elif result.lost or result.status == "Tracking stopped":
             self.auto_center.disable()
+            self._auto_search_paused = False
         elif result.active and result.box is not None and result.frame is not None:
+            if result.recovered:
+                self._auto_search_paused = False
             if result.recovered and self.auto_center.enabled:
                 self.auto_center.reset_motion_state()
             if self.auto_center.enabled:
@@ -895,12 +903,14 @@ class TrackingPage(QWidget):
         self._update_tele_display()
 
     def hideEvent(self, event):
+        self._auto_search_paused = False
         self.auto_center.disable()
         self._refresh_auto_button()
         self._on_joystick_released()
         super().hideEvent(event)
 
     def shutdown(self):
+        self._auto_search_paused = False
         self.auto_center.disable()
         self._refresh_auto_button()
         if self._tracking_thread.isRunning():
