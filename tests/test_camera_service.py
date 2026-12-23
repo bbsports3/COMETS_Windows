@@ -17,6 +17,21 @@ class CameraStreamWorkerTests(unittest.TestCase):
         return statuses
 
 
+    def test_wide_camera_frame_delivery_is_rate_limited(self):
+        worker = _StreamWorker("rtsp://camera", "wide")
+
+        self.assertTrue(worker._should_emit_frame(now=1.0))
+        self.assertFalse(worker._should_emit_frame(now=1.02))
+        self.assertTrue(worker._should_emit_frame(now=1.09))
+
+    def test_telephoto_preview_is_rate_limited_more_than_wide(self):
+        wide = _StreamWorker("rtsp://wide", "wide")
+        tele = _StreamWorker("rtsp://tele", "telephoto")
+
+        self.assertLess(wide._frame_interval, tele._frame_interval)
+        self.assertAlmostEqual(wide._frame_interval, 1.0 / 12)
+        self.assertAlmostEqual(tele._frame_interval, 1.0 / 6)
+
     def test_service_stop_waits_for_workers_and_clears_stopped_references(self):
         service = CameraService()
         wide = Mock()
