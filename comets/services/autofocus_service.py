@@ -41,7 +41,7 @@ class AutofocusService(QObject):
 
     NEAR = 1
     FAR = 0
-    STEPS_PER_SAMPLE = 4
+    STEPS_PER_SAMPLE = 8
     FINE_SCAN_STEPS = 12
     MAX_STEPS_PER_DIRECTION = 80
     MAX_TOTAL_STEPS = 400
@@ -100,18 +100,13 @@ class AutofocusService(QObject):
         if self._running or not self.telescope.is_connected():
             return False
         position = self.telescope.latest_focus_position
-        if position is None:
-            self.status_changed.emit(
-                "Waiting for the DWARF Mini to report its current focus position."
-            )
-            return False
         if self._latest_image is None or self._latest_image.isNull():
             self.status_changed.emit("Waiting for the live telephoto image.")
             return False
 
         self._running = True
         self.running_changed.emit(True)
-        self._phase = "baseline"
+        self._phase = "baseline" if position is not None else "initializing"
         self._direction = self.NEAR
         self._position = position
         self._start_position = position
@@ -126,8 +121,17 @@ class AutofocusService(QObject):
         self._near_position_delta = None
         self._return_steps = 0
         self._frames_remaining = self.FRAME_SETTLE_COUNT
-        self.status_changed.emit("Measuring starting focus…")
-        self._timer.start(self.FRAME_TIMEOUT_MS)
+        if position is None:
+            self.status_changed.emit("Initializing focus position with one NEAR step…")
+            self._position_before_step = None
+            self._last_command_direction = self.NEAR
+            if not self.telescope.camera_focus_step(self.NEAR):
+                self._finish("Autofocus stopped: could not initialize the focus position.")
+                return False
+            self._timer.start(self.POSITION_TIMEOUT_MS)
+        else:
+            self.status_changed.emit("Measuring starting focus…")
+            self._timer.start(self.FRAME_TIMEOUT_MS)
         return True
 
     def cancel(self) -> None:
@@ -150,6 +154,19 @@ class AutofocusService(QObject):
 
     def _on_focus_position(self, position: int) -> None:
         if not self._running:
+            return
+        if self._phase == "initializing":
+            self._timer.stop()
+            self._position = position
+            self._start_position = position
+            self._best_position = position
+            self._steps_total += 1
+            self._phase = "baseline"
+            self._frames_remaining = self.FRAME_SETTLE_COUNT
+            self.status_changed.emit(
+                f"Focus position initialized at {position:,}. Measuring starting focus…"
+            )
+            self._timer.start(self.FRAME_TIMEOUT_MS)
             return
         if self._phase != "step_wait" or position == self._position_before_step:
             return
