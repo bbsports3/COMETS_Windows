@@ -39,7 +39,7 @@ class HomePage(QWidget):
         for i, (label, page) in enumerate([
             ("TRACK", "tracking"),
             ("MOSAIC", "mosaic"),
-            ("RECORD", "tracking"),
+            ("CAMERA", "camera"),
             ("SETTINGS", "settings"),
         ]):
             button = QPushButton(label)
