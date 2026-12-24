@@ -344,6 +344,7 @@ class MosaicPage(QWidget):
         self.stitch_worker = None
         self.autofocus = AutofocusService(telescope, camera, self)
         self._tile_autofocus_active = False
+        self._next_tile_autofocus_warning = ""
 
         layout = QVBoxLayout(self)
 
@@ -496,9 +497,8 @@ class MosaicPage(QWidget):
                 f"Tile {tile_number:02d} autofocus complete. Capturing photo..."
             )
         else:
-            self.status.setText(
-                f"Tile {tile_number:02d}: autofocus did not complete; "
-                f"capturing with current focus. {message}"
+            self._next_tile_autofocus_warning = (
+                "Autofocus did not complete; using current focus. "
             )
         self.request_tile_photo()
 
@@ -521,9 +521,8 @@ class MosaicPage(QWidget):
         )
         if not self.autofocus.start():
             self._tile_autofocus_active = False
-            self.status.setText(
-                f"Tile {tile_number:02d}: autofocus unavailable; "
-                "capturing with current focus."
+            self._next_tile_autofocus_warning = (
+                "Autofocus unavailable; using current focus. "
             )
             self.request_tile_photo()
 
@@ -638,7 +637,11 @@ class MosaicPage(QWidget):
         tile_number = self.next_tile_index + 1
 
         self.capture_button.setEnabled(False)
-        self.status.setText(f"Capturing tile {tile_number:02d}...")
+        warning = self._next_tile_autofocus_warning
+        self._next_tile_autofocus_warning = ""
+        self.status.setText(
+            f"{warning}Capturing tile {tile_number:02d}..."
+        )
 
         if not self.telescope.capture_photo(self.mosaic.output_dir):
             self.capture_in_progress = False
