@@ -274,6 +274,33 @@ class TrackingServiceTests(unittest.TestCase):
                 self.assertEqual(result.box, original_box)
 
 
+    def test_reacquisition_search_expands_until_full_frame(self):
+        service = self.make_lost_service()
+        frame = np.zeros((2000, 2000, 3), dtype=np.uint8)
+        search_shapes = []
+
+        def record_search(search, template, method):
+            search_shapes.append(search.shape[:2])
+            return np.array([[0.10]], dtype=np.float32)
+
+        with patch(
+            "comets.services.tracking_service.cv2.matchTemplate",
+            side_effect=record_search
+        ), patch(
+            "comets.services.tracking_service.time.monotonic",
+            side_effect=(100.0, 101.5, 103.0)
+        ):
+            for _ in range(3):
+                recovered, _, _ = service._attempt_reacquire(frame)
+                self.assertFalse(recovered)
+
+        self.assertLess(search_shapes[0][0], search_shapes[1][0])
+        self.assertLess(search_shapes[1][0], search_shapes[2][0])
+        self.assertLess(search_shapes[0][1], search_shapes[1][1])
+        self.assertLess(search_shapes[1][1], search_shapes[2][1])
+        self.assertEqual(search_shapes[2], (2000, 2000))
+
+
     def test_reacquisition_is_rejected_when_new_tracker_initialization_fails(self):
         service = self.make_lost_service()
         original_tracker = service.tracker

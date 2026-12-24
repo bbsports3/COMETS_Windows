@@ -466,10 +466,19 @@ class TrackingService:
         else:
             search_cx, search_cy = search_center
 
-        radius = max(
+        base_radius = max(
             RECOVERY_MIN_SEARCH,
             int(max(w, h) * RECOVERY_SEARCH_SCALE)
         )
+        lost_duration = (
+            0.0 if self.lost_since is None
+            else max(0.0, time.monotonic() - self.lost_since)
+        )
+        frame_radius = max(frame_w, frame_h)
+        expansion = min(1.0, lost_duration / RECOVERY_TIMEOUT)
+        radius = int(round(
+            base_radius + (frame_radius - base_radius) * expansion
+        ))
 
         left = max(0, search_cx - radius)
         top = max(0, search_cy - radius)
