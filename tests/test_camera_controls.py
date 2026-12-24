@@ -22,6 +22,17 @@ class CameraCommandTests(unittest.TestCase):
             "direction": 0,
         })
 
+    def test_manual_focus_single_step_is_forwarded(self):
+        self.assertTrue(self.service.camera_focus_step(1))
+        self.mock_send.assert_called_with({
+            "action": "camera_focus_step",
+            "direction": 1,
+        })
+
+    def test_invalid_focus_step_direction_is_rejected(self):
+        self.assertFalse(self.service.camera_focus_step(3))
+        self.mock_send.assert_not_called()
+
     def test_invalid_focus_direction_is_rejected(self):
         self.assertFalse(self.service.camera_focus_start(2))
         self.mock_send.assert_not_called()
