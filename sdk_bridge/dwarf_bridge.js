@@ -32,6 +32,7 @@ const FILTER_VALUES = { astro: 1, "duo-band": 2 };
 
 let dwarf = null;
 let batteryUnsubscribe = null;
+let focusPositionUnsubscribe = null;
 let shuttingDown = false;
 let cameraReady = false;
 let captureInProgress = false;
@@ -231,6 +232,15 @@ async function handleCommand(command) {
             await ensureTeleCameraReady();
             await dwarf.focus.startManualContinuous(command.direction);
         });
+    } else if (command.action === "camera_focus_step") {
+        if (![0, 1].includes(command.direction)) return;
+        try {
+            await ensureTeleCameraReady();
+            void dwarf.sendCommandNoWait(Command.FOCUS_MANUAL_SINGLE_STEP_FOCUS, { direction: command.direction });
+            report("camera_focus_step_sent", { direction: command.direction });
+        } catch (error) {
+            report("camera_command_result", { action: "manual_focus_step", success: false, message: error?.message || String(error) });
+        }
     } else if (command.action === "camera_focus_stop") {
         await queueCameraOperation("manual_focus_stop", async () => {
             await dwarf.focus.stopManualContinuous();
@@ -285,6 +295,10 @@ async function shutdown() {
         stopTimer = null;
     }
     await stopMotor("shutdown");
+    if (typeof focusPositionUnsubscribe === "function") {
+        focusPositionUnsubscribe();
+        focusPositionUnsubscribe = null;
+    }
     if (typeof batteryUnsubscribe === "function") {
         batteryUnsubscribe();
         batteryUnsubscribe = null;
@@ -315,6 +329,10 @@ async function main() {
     });
     await dwarf.connect();
     report("connected", { host, connected: dwarf.connected });
+    focusPositionUnsubscribe = dwarf.on(Command.NOTIFY_FOCUS_POSITION, (packet, decoded) => {
+        const position = Number(decoded?.pos);
+        if (Number.isFinite(position)) report("focus_position", { position });
+    });
     batteryUnsubscribe = dwarf.on(Command.NOTIFY_ELE, (packet, decoded) => {
         const rawLevel = decoded?.percentage ?? decoded?.level;
         const level = Number(rawLevel);
