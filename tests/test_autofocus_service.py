@@ -1,9 +1,35 @@
 import unittest
+from unittest.mock import patch
 
 import numpy as np
+from PySide6.QtCore import QCoreApplication, QObject, Signal
 from PySide6.QtGui import QImage
 
-from comets.services.autofocus_service import focus_sharpness
+from comets.services.autofocus_service import AutofocusService, focus_sharpness
+
+
+class FakeCamera(QObject):
+    tele_frame_ready = Signal(QImage)
+
+
+class FakeTelescope(QObject):
+    focus_position_changed = Signal(int)
+
+    def __init__(self):
+        super().__init__()
+        self.position = 100
+        self.commands = []
+
+    def is_connected(self):
+        return True
+
+    @property
+    def latest_focus_position(self):
+        return self.position
+
+    def camera_focus_step(self, direction):
+        self.commands.append(direction)
+        return True
 
 
 class AutofocusMetricTests(unittest.TestCase):
@@ -30,6 +56,81 @@ class AutofocusMetricTests(unittest.TestCase):
 
     def test_null_image_is_rejected(self):
         self.assertEqual(focus_sharpness(QImage()), 0.0)
+
+
+class AutofocusSearchTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QCoreApplication.instance() or QCoreApplication([])
+
+    def setUp(self):
+        self.telescope = FakeTelescope()
+        self.camera = FakeCamera()
+        self.service = AutofocusService(self.telescope, self.camera)
+        self.service._running = True
+        self.service._latest_image = QImage(64, 64, QImage.Format.Format_Grayscale8)
+
+    def tearDown(self):
+        self.service.cancel()
+
+    def test_near_position_direction_is_inferred_and_used_for_return(self):
+        service = self.service
+        service._phase = "step_wait"
+        service._position = 100
+        service._position_before_step = 100
+        service._last_command_direction = service.NEAR
+
+        service._on_focus_position(101)
+
+        self.assertEqual(service._near_position_delta, 1)
+        service._returning = True
+        service._best_position = 100
+        service._phase = "returning"
+        service._send_next_step()
+        self.assertEqual(self.telescope.commands[-1], service.FAR)
+
+    def test_two_coarse_declines_start_a_single_step_fine_scan(self):
+        service = self.service
+        service._phase = "settling"
+        service._position = 108
+        service._best_position = 100
+        service._best_score = 100.0
+        service._declines = 1
+        service._direction = service.NEAR
+        service._steps_total = 8
+        service._steps_this_direction = 8
+        service._near_position_delta = 1
+
+        with patch("comets.services.autofocus_service.focus_sharpness", return_value=80.0):
+            service._evaluate_image()
+
+        self.assertTrue(service._fine_scanning)
+        self.assertEqual(service._direction, service.FAR)
+        self.assertEqual(service._fine_steps_remaining, service.FINE_SCAN_STEPS)
+        self.assertEqual(self.telescope.commands, [service.FAR])
+        self.assertEqual(service._phase, "step_wait")
+
+    def test_fine_scan_keeps_the_sharpest_position_and_finishes_there(self):
+        service = self.service
+        service._phase = "settling"
+        service._fine_scanning = True
+        service._fine_steps_remaining = 1
+        service._position = 99
+        service._best_position = 100
+        service._best_score = 100.0
+
+        with patch("comets.services.autofocus_service.focus_sharpness", return_value=120.0):
+            service._evaluate_image()
+
+        self.assertEqual(service._best_position, 99)
+        self.assertEqual(service._best_score, 120.0)
+        self.assertFalse(service.is_running)
+
+    def test_cancel_stops_search_without_sending_another_step(self):
+        self.service._phase = "step_wait"
+        self.service.cancel()
+        self.assertFalse(self.service.is_running)
+        self.assertEqual(self.telescope.commands, [])
 
 
 if __name__ == "__main__":
