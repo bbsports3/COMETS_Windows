@@ -785,6 +785,7 @@ class TrackingPage(QWidget):
         self._refresh_recording_controls()
 
         if message == "Camera stopped":
+            self._cancel_selection_magnification()
             self._auto_search_paused = False
             self.auto_center.disable()
             self._refresh_auto_button()
@@ -1015,6 +1016,7 @@ class TrackingPage(QWidget):
             )
 
     def _on_select_remove_target(self):
+        self._cancel_selection_magnification()
         if not self._target_selected:
             self._select_target_prompt()
             return
@@ -1290,7 +1292,9 @@ class TrackingPage(QWidget):
 
     def _select_target_prompt(self):
         self.tracking_status.setText(
-            "Click directly on the target in the wide-camera image."
+            "Tap near the target to magnify the area, then tap the target to select."
+            if self.settings.target_selection_magnification_enabled
+            else "Click directly on the target in the wide-camera image."
         )
 
     def resizeEvent(self, event):
