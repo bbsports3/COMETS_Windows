@@ -135,6 +135,7 @@ class SelectionMagnificationTests(unittest.TestCase):
             (150, 160) if args[6] == 2 else (210, 205)
         )
         page._update_wide_display = lambda result: None
+        page._cancel_selection_magnification = lambda: TrackingPage._cancel_selection_magnification(page)
 
         TrackingPage.select_target_at_display_position(page, 100, 100)
 
