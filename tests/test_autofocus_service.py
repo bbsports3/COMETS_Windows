@@ -75,6 +75,7 @@ class AutofocusSearchTests(unittest.TestCase):
 
     def test_start_initializes_missing_focus_position_with_one_near_step(self):
         service = self.service
+        service._running = False
         self.telescope.position = None
 
         self.assertTrue(service.start())
