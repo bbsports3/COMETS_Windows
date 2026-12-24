@@ -119,11 +119,11 @@ class CameraPage(QWidget):
             self.filter_combo.setCurrentIndex(index)
         setup_layout.addWidget(self.filter_combo, 0, 1)
 
-        setup_layout.addWidget(QLabel("Gain (0–100)"), 1, 0)
+        setup_layout.addWidget(QLabel("Gain (0–240)"), 1, 0)
         self.gain_spin = QSpinBox()
-        self.gain_spin.setRange(0, 100)
+        self.gain_spin.setRange(0, 240)
         self.gain_spin.setValue(max(0, min(100, int(self.settings.camera_gain))))
-        self.gain_spin.setSuffix(" %")
+        self.gain_spin.setSuffix("")
         setup_layout.addWidget(self.gain_spin, 1, 1)
 
         self.apply_button = QPushButton("APPLY & REMEMBER CAMERA SETUP")
