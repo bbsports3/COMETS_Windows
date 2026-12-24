@@ -77,6 +77,99 @@ class WideDigitalZoomTests(unittest.TestCase):
 
 
 
+
+class SelectionMagnificationTests(unittest.TestCase):
+    class FakeButton:
+        def __init__(self):
+            self.checked = False
+
+        def setChecked(self, checked):
+            self.checked = checked
+
+    class FakeImage:
+        def width(self):
+            return 640
+
+        def height(self):
+            return 480
+
+    class FakeSignal:
+        def __init__(self):
+            self.coordinates = []
+
+        def emit(self, x, y):
+            self.coordinates.append((x, y))
+
+    class FakeLabel:
+        def width(self):
+            return 640
+
+        def height(self):
+            return 480
+
+    class FakeButtonState:
+        def isEnabled(self):
+            return True
+
+    def test_optional_selection_magnification_is_two_tap_and_restores_view(self):
+        page = type("FakePage", (), {})()
+        page._wide_image = self.FakeImage()
+        page._wide_bgr = object()
+        page.stop_button = self.FakeButtonState()
+        page.view = self.FakeLabel()
+        page.settings = type(
+            "Settings", (), {"target_selection_magnification_enabled": True}
+        )()
+        page._wide_zoom = 2
+        page._wide_pan_x = 260
+        page._wide_pan_y = 220
+        page._selection_magnification_pending = False
+        page._selection_previous_view = None
+        page._zoom_buttons = {factor: self.FakeButton() for factor in (1, 2, 4)}
+        page.select_target_requested = self.FakeSignal()
+        page._display_to_source_position = lambda *args: (
+            (150, 160) if args[6] == 2 else (210, 205)
+        )
+        page._update_wide_display = lambda result: None
+
+        TrackingPage.select_target_at_display_position(page, 100, 100)
+
+        self.assertTrue(page._selection_magnification_pending)
+        self.assertEqual(page._wide_zoom, 4)
+        self.assertEqual((page._wide_pan_x, page._wide_pan_y), (150, 160))
+        self.assertEqual(page.select_target_requested.coordinates, [])
+
+        TrackingPage.select_target_at_display_position(page, 300, 200)
+
+        self.assertFalse(page._selection_magnification_pending)
+        self.assertEqual(
+            (page._wide_zoom, page._wide_pan_x, page._wide_pan_y),
+            (2, 260, 220),
+        )
+        self.assertEqual(page.select_target_requested.coordinates, [(210, 205)])
+        self.assertTrue(page._zoom_buttons[2].checked)
+
+    def test_cancel_selection_magnification_restores_previous_view(self):
+        page = type("FakePage", (), {})()
+        page._selection_magnification_pending = True
+        page._selection_previous_view = (1, None, None)
+        page._wide_zoom = 4
+        page._wide_pan_x = 100
+        page._wide_pan_y = 120
+        page._zoom_buttons = {factor: self.FakeButton() for factor in (1, 2, 4)}
+        page._update_wide_display = lambda result: None
+
+        TrackingPage._cancel_selection_magnification(page)
+
+        self.assertFalse(page._selection_magnification_pending)
+        self.assertIsNone(page._selection_previous_view)
+        self.assertEqual(
+            (page._wide_zoom, page._wide_pan_x, page._wide_pan_y),
+            (1, None, None),
+        )
+        self.assertTrue(page._zoom_buttons[1].checked)
+
+
 class TargetRemovalButtonTests(unittest.TestCase):
     class FakeButton:
         def __init__(self):
