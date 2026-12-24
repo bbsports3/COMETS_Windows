@@ -4,6 +4,7 @@ import numpy as np
 import cv2
 
 from comets.services.stitch_service import StitchService
+from comets.services.autofocus_service import AutofocusService
 from comets.services.mosaic_service import (
     H_FOV,
     V_FOV,
@@ -341,6 +342,8 @@ class MosaicPage(QWidget):
         self.completed_output_dir = None
         self.stitch_service = StitchService()
         self.stitch_worker = None
+        self.autofocus = AutofocusService(telescope, camera, self)
+        self._tile_autofocus_active = False
 
         layout = QVBoxLayout(self)
 
@@ -393,6 +396,9 @@ class MosaicPage(QWidget):
         self.camera.status_changed.connect(self.handle_camera_status)
         self.telescope.photo_captured.connect(self.handle_photo_captured)
         self.telescope.photo_capture_failed.connect(self.handle_photo_capture_failed)
+        self.autofocus.status_changed.connect(self._on_tile_autofocus_status)
+        self.autofocus.finished.connect(self._on_tile_autofocus_finished)
+        self.telescope.status_changed.connect(self._on_telescope_status)
 
     def stitch_mosaic(self):
         if self.capture_in_progress or self.sequence_active:
@@ -460,6 +466,67 @@ class MosaicPage(QWidget):
     def set_connection_status(self, message):
         self.status.setText(message)
 
+    def _on_telescope_status(self, status):
+        if self.telescope.is_connected() or not self.autofocus.is_running:
+            return
+        self._tile_autofocus_active = False
+        self.autofocus.cancel()
+        self.sequence_active = False
+        self.capture_in_progress = False
+        self.status.setText(
+            "Mosaic stopped: DWARF Mini disconnected during tile autofocus."
+        )
+
+    def _on_tile_autofocus_status(self, message):
+        if not self._tile_autofocus_active or not self.sequence_active:
+            return
+        tile_number = self.next_tile_index + 1
+        self.status.setText(f"Tile {tile_number:02d} autofocus: {message}")
+
+    def _on_tile_autofocus_finished(self, message):
+        if not self._tile_autofocus_active:
+            return
+        self._tile_autofocus_active = False
+        if not self.sequence_active:
+            return
+
+        tile_number = self.next_tile_index + 1
+        if message.startswith("Autofocus complete."):
+            self.status.setText(
+                f"Tile {tile_number:02d} autofocus complete. Capturing photo..."
+            )
+        else:
+            self.status.setText(
+                f"Tile {tile_number:02d}: autofocus did not complete; "
+                f"capturing with current focus. {message}"
+            )
+        self.request_tile_photo()
+
+    def _prepare_tile_capture(self):
+        if not self.sequence_active or self.capture_in_progress:
+            return
+
+        if not self.mosaic.settings.mosaic_per_tile_autofocus_enabled:
+            self.request_tile_photo()
+            return
+
+        if self.autofocus.is_running or self._tile_autofocus_active:
+            return
+
+        self._tile_autofocus_active = True
+        tile_number = self.next_tile_index + 1
+        self.status.setText(
+            f"Autofocusing tile {tile_number:02d} before capture. "
+            "This may take some time..."
+        )
+        if not self.autofocus.start():
+            self._tile_autofocus_active = False
+            self.status.setText(
+                f"Tile {tile_number:02d}: autofocus unavailable; "
+                "capturing with current focus."
+            )
+            self.request_tile_photo()
+
     def handle_camera_status(self, message):
         if self.mosaic.alignment_state == "SLEW" and (
             message.startswith("Wide camera unavailable")
@@ -485,6 +552,7 @@ class MosaicPage(QWidget):
     
     def handle_photo_captured(self, path):
         self.capture_in_progress = False
+        self._tile_autofocus_active = False
 
         if not self.sequence_active:
             self.status.setText(f"Photo saved: {path}")
@@ -515,6 +583,9 @@ class MosaicPage(QWidget):
     def handle_photo_capture_failed(self, message):
         self.capture_in_progress = False
         self.sequence_active = False
+        self._tile_autofocus_active = False
+        if self.autofocus.is_running:
+            self.autofocus.cancel()
         self.stitch_button.setEnabled(True)
         self.status.setText(f"Capture failed: {message}")
     
@@ -592,18 +663,14 @@ class MosaicPage(QWidget):
         self.next_tile_index = 0
         self.mosaic.captured_tiles = []
         self.mosaic.write_manifest(complete=False)
-        self.capture_in_progress = True
+        self.capture_in_progress = False
         self.stitch_button.setEnabled(False)
 
         self.capture_button.setEnabled(False)
-        self.status.setText("Capturing tile 01...")
-
-        if not self.telescope.capture_photo(self.mosaic.output_dir):
-            self.capture_in_progress = False
-            self.sequence_active = False
-            self.status.setText("Could not start photo capture.")
+        self._prepare_tile_capture()
     
     def start_mosaic(self):
+        self._tile_autofocus_active = False
         self.completed_output_dir = None
 
         if not self.mosaic.start_planning():
@@ -625,6 +692,9 @@ class MosaicPage(QWidget):
     def cancel_mosaic(self):
         self.sequence_active = False
         self.capture_in_progress = False
+        self._tile_autofocus_active = False
+        if self.autofocus.is_running:
+            self.autofocus.cancel()
         self.mosaic.cancel()
         self.view.active = False
         self.view.clear_selection()
@@ -672,7 +742,7 @@ class MosaicPage(QWidget):
                 self.align_button.setEnabled(False)
 
                 if self.sequence_active:
-                    self.request_tile_photo()
+                    self._prepare_tile_capture()
                 else:
                     self.status.setText(
                         f"Tile {tile_number:02d} aligned. Ready to capture."
