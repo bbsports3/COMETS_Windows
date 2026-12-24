@@ -45,6 +45,7 @@ class AutofocusService(QObject):
     FINE_SCAN_STEPS = 12
     MAX_STEPS_PER_DIRECTION = 80
     MAX_TOTAL_STEPS = 160
+    MAX_RETURN_STEPS = 160
     FRAME_SETTLE_COUNT = 2
     POSITION_TIMEOUT_MS = 3000
     STEP_INTERVAL_MS = 100
@@ -73,6 +74,7 @@ class AutofocusService(QObject):
         self._fine_scanning = False
         self._fine_steps_remaining = 0
         self._near_position_delta = None
+        self._return_steps = 0
 
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -115,6 +117,7 @@ class AutofocusService(QObject):
         self._fine_scanning = False
         self._fine_steps_remaining = 0
         self._near_position_delta = None
+        self._return_steps = 0
         self._frames_remaining = self.FRAME_SETTLE_COUNT
         self.status_changed.emit("Measuring starting focus…")
         return True
@@ -279,6 +282,12 @@ class AutofocusService(QObject):
             if self._position == self._best_position:
                 self._finish_success()
                 return
+            if self._return_steps >= self.MAX_RETURN_STEPS:
+                self._finish(
+                    "Autofocus stopped: the best focus position could not be reached "
+                    "within the safe return-step limit."
+                )
+                return
             if self._near_position_delta is None:
                 self._finish(
                     "Autofocus stopped: could not determine the focus-position direction."
@@ -294,6 +303,8 @@ class AutofocusService(QObject):
         if not self.telescope.camera_focus_step(direction):
             self._finish("Autofocus stopped: could not send a single focus step.")
             return
+        if self._returning:
+            self._return_steps += 1
         self._phase = "step_wait"
         self._timer.start(self.POSITION_TIMEOUT_MS)
 
