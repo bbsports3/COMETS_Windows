@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QGroupBox,
     QScrollArea,
+    QSizePolicy,
 )
 
 from comets.config.settings import AppSettings, save_settings
@@ -76,6 +77,10 @@ class CameraPage(QWidget):
         self.preview.setMinimumHeight(240)
         self.preview.setMaximumHeight(360)
         self.preview.setMinimumWidth(0)
+        self.preview.setSizePolicy(
+            QSizePolicy.Policy.Ignored,
+            QSizePolicy.Policy.Fixed,
+        )
         self.preview.setObjectName("VideoPlaceholder")
         self.preview.setScaledContents(False)
         preview_layout.addWidget(self.preview)
@@ -119,6 +124,9 @@ class CameraPage(QWidget):
 
         # Camera parameters are operational settings sent to the DWARF Mini.
         params_group = QGroupBox("CAMERA PARAMETERS")
+        params_group.setStyleSheet(
+            "QGroupBox { font-size: 15px; font-weight: 700; }"
+        )
         params_layout = QGridLayout(params_group)
 
         params_layout.addWidget(QLabel("Telephoto filter"), 0, 0)
@@ -140,6 +148,9 @@ class CameraPage(QWidget):
 
         # Calibration offsets are local alignment settings, not camera commands.
         calibration_group = QGroupBox("CAMERA CALIBRATION")
+        calibration_group.setStyleSheet(
+            "QGroupBox { font-size: 15px; font-weight: 700; }"
+        )
         calibration_layout = QGridLayout(calibration_group)
 
         calibration_layout.addWidget(QLabel("Telephoto boresight X (px)"), 0, 0)
