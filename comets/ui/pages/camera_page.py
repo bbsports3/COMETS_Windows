@@ -74,8 +74,9 @@ class CameraPage(QWidget):
         preview_layout = QVBoxLayout(preview_group)
         self.preview = QLabel("TELEPHOTO CAMERA\n\nWaiting for live video...")
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview.setMinimumHeight(240)
-        self.preview.setMaximumHeight(360)
+        # Keep the preview viewport fixed-height; only its pixmap is scaled
+        # to the available space. This prevents video frames changing layout size.
+        self.preview.setFixedHeight(300)
         self.preview.setMinimumWidth(0)
         self.preview.setSizePolicy(
             QSizePolicy.Policy.Ignored,
