@@ -107,7 +107,7 @@ class MainWindow(QMainWindow):
                 services.mosaic,
             ),
             "settings": SettingsPage(settings),
-            "camera": CameraPage(settings, services.telescope),
+            "camera": CameraPage(settings, services.telescope, services.camera),
         }
 
         for page in self.pages.values():
@@ -162,6 +162,62 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentWidget(self.pages[name])
         if name == "mosaic":
             self._ensure_mosaic_live()
+        elif name == "camera":
+            self._ensure_camera_preview()
+
+    def _ensure_camera_preview(self):
+        """Start the shared camera streams when Camera is opened, if needed."""
+        camera_page = self.pages["camera"]
+        camera = self.services.camera
+        tele_worker = camera._tele_worker
+        if tele_worker is not None and tele_worker.isRunning():
+            camera_page.set_preview_status("Telephoto preview is starting...")
+            return
+
+        wide_worker = camera._wide_worker
+        if wide_worker is not None and wide_worker.isRunning():
+            camera_page.set_preview_status(
+                "Camera stream is already running, but telephoto feed is unavailable. "
+                "Stop the camera from Tracking and start it again to open both feeds."
+            )
+            return
+
+        if self.services.telescope.status().state != ConnectionState.CONNECTED:
+            camera_page.set_preview_status(
+                "Connect to the DWARF Mini to start the telephoto preview."
+            )
+            return
+
+        mode_map = {
+            "auto": ConnectionMode.AUTO,
+            "home": ConnectionMode.STA,
+            "hotspot": ConnectionMode.AP,
+        }
+        preferred = mode_map.get(self.settings.active_network)
+        if preferred is None:
+            camera_page.set_preview_status("Invalid network setting. Check SETTINGS.")
+            return
+
+        try:
+            result = resolve_connection(
+                ConnectionSettings(
+                    home_wifi_ip=self.settings.home_dwarf_ip,
+                    hotspot_ip=self.settings.hotspot_dwarf_ip,
+                    preferred_connection=preferred,
+                    timeout_seconds=1.5,
+                )
+            )
+        except (ValueError, OSError) as exc:
+            camera_page.set_preview_status(f"Camera preview connection check failed: {exc}")
+            return
+
+        if not result.connected or not result.host:
+            camera_page.set_preview_status(result.message)
+            return
+
+        camera_page.set_preview_status("Opening telephoto preview...")
+        if not camera.start(result.wide_rtsp_url, result.tele_rtsp_url):
+            camera_page.set_preview_status("Could not start the camera preview.")
 
     def _ensure_mosaic_live(self):
         """Connect the Mini and start both camera streams when Mosaic is opened."""
