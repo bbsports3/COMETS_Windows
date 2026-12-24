@@ -186,7 +186,7 @@ class CameraPage(QWidget):
             self.focus_position.setText("Focus position: —")
             self._tele_image = None
             self.preview.setPixmap(QPixmap())
-            self.preview.setText("TELEPHOTO CAMERA\\n\\nConnect to the DWARF Mini to start preview.")
+            self.preview.setText("TELEPHOTO CAMERA\n\nConnect to the DWARF Mini to start preview.")
         self.connection_status.setText(
             "DWARF Mini connected. Camera controls are ready."
             if connected
