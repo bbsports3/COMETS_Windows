@@ -1,4 +1,4 @@
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPixmap, QImage
 from PySide6.QtWidgets import (
     QWidget,
@@ -32,6 +32,11 @@ class CameraPage(QWidget):
         self.telescope = telescope
         self.camera = camera
         self._tele_image = None
+        self._focus_hold_direction = None
+        self._focus_hold_timer = QTimer(self)
+        self._focus_hold_timer.setSingleShot(True)
+        self._focus_hold_timer.setInterval(250)
+        self._focus_hold_timer.timeout.connect(self._begin_continuous_focus)
 
         layout = QVBoxLayout(self)
         title = QLabel("CAMERA")
@@ -67,9 +72,12 @@ class CameraPage(QWidget):
 
         focus_group = QGroupBox("TELEPHOTO FOCUS")
         focus_layout = QVBoxLayout(focus_group)
+        self.focus_position = QLabel("Focus position: —")
+        self.focus_position.setObjectName("FocusPosition")
+        self.focus_position.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        focus_layout.addWidget(self.focus_position)
         focus_hint = QLabel(
-            "Press and hold FAR or NEAR for continuous manual focus. "
-            "Release to stop."
+            "Tap for one precise step. Press and hold for continuous focus; release to stop."
         )
         focus_hint.setWordWrap(True)
         focus_layout.addWidget(focus_hint)
@@ -81,10 +89,10 @@ class CameraPage(QWidget):
             button.setMinimumHeight(64)
             button.setMinimumWidth(130)
             button.setEnabled(False)
-        self.far_button.pressed.connect(lambda: self._start_manual_focus(0))
-        self.near_button.pressed.connect(lambda: self._start_manual_focus(1))
-        self.far_button.released.connect(self._stop_manual_focus)
-        self.near_button.released.connect(self._stop_manual_focus)
+        self.far_button.pressed.connect(lambda: self._focus_pressed(0))
+        self.near_button.pressed.connect(lambda: self._focus_pressed(1))
+        self.far_button.released.connect(self._focus_released)
+        self.near_button.released.connect(self._focus_released)
         focus_buttons.addWidget(self.far_button)
         focus_buttons.addWidget(self.near_button)
         focus_layout.addLayout(focus_buttons)
@@ -132,6 +140,7 @@ class CameraPage(QWidget):
 
         self.telescope.status_changed.connect(self._on_connection_status)
         self.telescope.camera_command_result.connect(self._on_camera_command_result)
+        self.telescope.focus_position_changed.connect(self._on_focus_position)
         self.camera.tele_frame_ready.connect(self.show_tele_frame)
         self._on_connection_status(self.telescope.status())
 
@@ -179,19 +188,43 @@ class CameraPage(QWidget):
             else status.message
         )
         if not connected:
+            self._focus_hold_timer.stop()
+            self._focus_hold_direction = None
+            self.focus_position.setText("Focus position: —")
             self._tele_image = None
             self.preview.setPixmap(QPixmap())
             self.preview.setText("TELEPHOTO CAMERA\n\nConnect to the DWARF Mini to start preview.")
 
-    def _start_manual_focus(self, direction: int):
+    def _focus_pressed(self, direction: int):
         if not self._connected():
             return
+        self._focus_hold_direction = direction
+        self._focus_hold_timer.start()
+
+    def _begin_continuous_focus(self):
+        direction = self._focus_hold_direction
+        if direction is None or not self._connected():
+            return
         if not self.telescope.camera_focus_start(direction):
-            self.operation_status.setText("Could not start manual focus.")
+            self.operation_status.setText("Could not start continuous focus.")
+
+    def _focus_released(self):
+        if self._focus_hold_timer.isActive():
+            self._focus_hold_timer.stop()
+            direction = self._focus_hold_direction
+            if direction is not None and self._connected():
+                if not self.telescope.camera_focus_step(direction):
+                    self.operation_status.setText("Could not send focus step.")
+        else:
+            self._stop_manual_focus()
+        self._focus_hold_direction = None
 
     def _stop_manual_focus(self):
         if self._connected():
             self.telescope.camera_focus_stop()
+
+    def _on_focus_position(self, position: int):
+        self.focus_position.setText(f"Focus position: {position:,}")
 
     def _autofocus(self):
         if not self._connected():
