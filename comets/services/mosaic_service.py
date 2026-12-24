@@ -7,14 +7,14 @@ import time
 import cv2
 import numpy as np
 
+from comets.config.settings import AppSettings
+
 
 H_FOV = 42.65
 V_FOV = 24.45
 TELE_H_FOV = 2.14
 TELE_V_FOV = 1.20
 
-TELE_BORESIGHT_OFFSET_X = 45
-TELE_BORESIGHT_OFFSET_Y = 0
 
 PANORAMA_OVERLAP = 0.45
 PANORAMA_SLEW_STRENGTH = 0.080
@@ -25,8 +25,9 @@ PANORAMA_SLEW_DEADBAND_PX = 18.0
 PANORAMA_SLEW_MAX_PULSES = 1000
 
 class MosaicService:
-    def __init__(self, telescope):
+    def __init__(self, telescope, settings=None):
         self.telescope = telescope
+        self.settings = settings or AppSettings()
         self.output_dir = None
         self.active = False
         self.tiles = []
@@ -471,8 +472,8 @@ class MosaicService:
 
             for col in col_order:
                 cx = xs[col]
-                pointing_x = cx - TELE_BORESIGHT_OFFSET_X
-                pointing_y = cy - TELE_BORESIGHT_OFFSET_Y
+                pointing_x = cx - self.settings.tele_boresight_offset_x
+                pointing_y = cy - self.settings.tele_boresight_offset_y
 
                 tile_number = len(tiles) + 1
 
