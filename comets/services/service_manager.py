@@ -10,5 +10,5 @@ class ServiceManager:
         self.telescope = TelescopeService(settings)
         self.camera = CameraService()
         self.tracking = TrackingService()
-        self.mosaic = MosaicService(self.telescope)
+        self.mosaic = MosaicService(self.telescope, settings)
         self.recording = RecordingService()
