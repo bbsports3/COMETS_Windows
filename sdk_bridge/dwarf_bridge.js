@@ -1,4 +1,3 @@
-﻿
 import { DwarfClient, DeviceType, Command } from "@alikh/dwarflab-sdk";
 import WebSocket from "ws";
 import fs from "node:fs/promises";
@@ -11,7 +10,6 @@ if (!host) {
     process.exit(1);
 }
 
-// Preserve the original calibrated direction mapping.
 const directions = {
     right: 0,
     up: 90,
@@ -28,38 +26,66 @@ const MAX_STRENGTH = 0.35;
 const WATCHDOG_MS = 350;
 const WATCHDOG_INTERVAL_MS = 100;
 
+const FILTER_COMMAND = Command.PARAM_SET_GENERAL_INT_PARAM;
+const FILTER_PARAM_ID = "72339069014638605";
+const FILTER_VALUES = { astro: 1, "duo-band": 2 };
+
 let dwarf = null;
 let batteryUnsubscribe = null;
+let focusPositionUnsubscribe = null;
 let shuttingDown = false;
 let cameraReady = false;
 let captureInProgress = false;
-
 let currentDirection = null;
 let lastCommandTime = 0;
 let stopTimer = null;
 let inputBuffer = "";
-
-// All motor operations are serialized through this promise chain.
 let motorQueue = Promise.resolve();
-
-// Incremented whenever a movement becomes obsolete.
+let cameraQueue = Promise.resolve();
 let motorGeneration = 0;
 
 function report(event, details = {}) {
     console.log(JSON.stringify({ event, ...details }));
 }
 
+async function ensureTeleCameraReady() {
+    if (!dwarf || !dwarf.connected) {
+        throw new Error("DWARF Mini is not connected.");
+    }
+    if (!cameraReady) {
+        await dwarf.cameraTele.openCamera();
+        cameraReady = true;
+    }
+}
+
+async function cameraOperation(action, operation) {
+    try {
+        await operation();
+        report("camera_command_result", {
+            action,
+            success: true,
+            message: action === "autofocus"
+                ? "Autofocus command accepted by the DWARF Mini."
+                : `${action.replaceAll("_", " ")} command sent.`
+        });
+    } catch (error) {
+        report("camera_command_result", {
+            action,
+            success: false,
+            message: error?.message || String(error)
+        });
+    }
+}
+
+function queueCameraOperation(action, operation) {
+    cameraQueue = cameraQueue.then(() => cameraOperation(action, operation));
+    return cameraQueue;
+}
+
 function findMediaArray(value, depth = 0) {
     if (depth > 6 || value == null) return null;
-
     if (Array.isArray(value)) {
-        if (value.some(
-            x => x && typeof x === "object" &&
-            "filePath" in x && "camId" in x
-        )) {
-            return value;
-        }
-
+        if (value.some(x => x && typeof x === "object" && "filePath" in x && "camId" in x)) return value;
         for (const item of value) {
             const found = findMediaArray(item, depth + 1);
             if (found) return found;
@@ -70,214 +96,105 @@ function findMediaArray(value, depth = 0) {
             if (found) return found;
         }
     }
-
     return null;
 }
 
 async function getMedia() {
     const response = await dwarf.album.getMediaList(0, 0, 100);
     const items = findMediaArray(response);
-
-    if (!items) {
-        throw new Error("Could not identify device album media list.");
-    }
-
+    if (!items) throw new Error("Could not identify device album media list.");
     return items;
 }
 
 async function capturePhoto(outputDir) {
-    if (captureInProgress) {
-        throw new Error("A photo capture is already in progress.");
-    }
-
-    if (!dwarf || !dwarf.connected) {
-        throw new Error("DWARF Mini is not connected.");
-    }
-
-    if (!outputDir) {
-        throw new Error("Mosaic output folder was not supplied.");
-    }
-
+    if (captureInProgress) throw new Error("A photo capture is already in progress.");
+    if (!dwarf || !dwarf.connected) throw new Error("DWARF Mini is not connected.");
+    if (!outputDir) throw new Error("Mosaic output folder was not supplied.");
     captureInProgress = true;
-
     try {
         await fs.mkdir(outputDir, { recursive: true });
-
-        if (!cameraReady) {
-            await dwarf.cameraTele.openCamera();
-            cameraReady = true;
-        }
-
+        await ensureTeleCameraReady();
         const before = await getMedia();
-        const existing = new Set(
-            before.map(x => x.filePath).filter(Boolean)
-        );
-
+        const existing = new Set(before.map(x => x.filePath).filter(Boolean));
         await dwarf.cameraTele.takePhoto();
-
         const deadline = Date.now() + 30000;
         let item = null;
-
         while (Date.now() < deadline) {
             await new Promise(resolve => setTimeout(resolve, 1000));
-
             const after = await getMedia();
-
-            item = after.find(
-                x =>
-                    Number(x.camId) === 0 &&
-                    x.filePath &&
-                    !existing.has(x.filePath)
-            );
-
+            item = after.find(x => Number(x.camId) === 0 && x.filePath && !existing.has(x.filePath));
             if (item) break;
         }
-
-        if (!item) {
-            throw new Error("Timed out waiting for the new telephoto still.");
-        }
-
+        if (!item) throw new Error("Timed out waiting for the new telephoto still.");
         const url = dwarf.album.fileUrl(item.filePath, host);
         const response = await fetch(url);
-
-        if (!response.ok) {
-            throw new Error(`Photo download HTTP ${response.status}`);
-        }
-
+        if (!response.ok) throw new Error(`Photo download HTTP ${response.status}`);
         const bytes = Buffer.from(await response.arrayBuffer());
         const ext = path.extname(item.filePath) || ".jpg";
-        const destination = path.join(
-            outputDir,
-            `tile_${Date.now()}${ext}`
-        );
-
+        const destination = path.join(outputDir, `tile_${Date.now()}${ext}`);
         await fs.writeFile(destination, bytes);
-
         report("photo_captured", { path: destination });
-
     } finally {
         captureInProgress = false;
     }
 }
 
 function queueMotorOperation(operation) {
-    motorQueue = motorQueue
-        .then(operation)
-        .catch(error => {
-            report("motor_error", {
-                message: error?.message || String(error)
-            });
-        });
-
+    motorQueue = motorQueue.then(operation).catch(error => {
+        report("motor_error", { message: error?.message || String(error) });
+    });
     return motorQueue;
 }
 
 function stopMotor(reason = "requested") {
-    // Invalidate any movement commands already waiting in the queue.
     motorGeneration++;
     currentDirection = null;
-
     return queueMotorOperation(async () => {
         if (!dwarf) return;
-
         try {
             await dwarf.motor.joystickStop();
-
-            report("motor_stopped", {
-                reason
-            });
+            report("motor_stopped", { reason });
         } catch (error) {
-            report("motor_error", {
-                message: error?.message || String(error)
-            });
+            report("motor_error", { message: error?.message || String(error) });
         }
     });
 }
 
 function moveMotor(direction, strength = MOTOR_STRENGTH) {
     if (shuttingDown || !dwarf || !dwarf.connected) {
-        report("motor_error", {
-            message: "Telescope is not connected."
-        });
+        report("motor_error", { message: "Telescope is not connected." });
         return;
     }
-
     if (!Object.prototype.hasOwnProperty.call(directions, direction)) {
-        report("motor_error", {
-            message: "Invalid motor direction."
-        });
+        report("motor_error", { message: "Invalid motor direction." });
         return;
     }
-
     const requestedStrength = Number(strength);
-
     if (!Number.isFinite(requestedStrength)) {
-        report("motor_error", {
-            message: "Invalid motor strength."
-        });
+        report("motor_error", { message: "Invalid motor strength." });
         return;
     }
-
-    const safeStrength = Math.max(
-        0.02,
-        Math.min(MAX_STRENGTH, requestedStrength)
-    );
-
+    const safeStrength = Math.max(0.02, Math.min(MAX_STRENGTH, requestedStrength));
     const directionChanged = currentDirection !== direction;
-
-    if (directionChanged) {
-        motorGeneration++;
-    }
-
+    if (directionChanged) motorGeneration++;
     const commandGeneration = motorGeneration;
-
     currentDirection = direction;
     lastCommandTime = Date.now();
-
     queueMotorOperation(async () => {
-        // Ignore commands invalidated by a direction change, stop,
-        // watchdog timeout, or shutdown.
-        if (
-            shuttingDown ||
-            commandGeneration !== motorGeneration ||
-            currentDirection !== direction ||
-            !dwarf ||
-            !dwarf.connected
-        ) {
-            return;
-        }
-
+        if (shuttingDown || commandGeneration !== motorGeneration || currentDirection !== direction || !dwarf || !dwarf.connected) return;
         try {
-            await dwarf.motor.joystick(
-                directions[direction],
-                safeStrength
-            );
-
-            if (directionChanged) {
-                report("motor_moving", {
-                    direction,
-                    strength: safeStrength
-                });
-            }
+            await dwarf.motor.joystick(directions[direction], safeStrength);
+            if (directionChanged) report("motor_moving", { direction, strength: safeStrength });
         } catch (error) {
-            report("motor_error", {
-                message: error?.message || String(error)
-            });
-
+            report("motor_error", { message: error?.message || String(error) });
             if (commandGeneration === motorGeneration) {
                 motorGeneration++;
                 currentDirection = null;
-
                 try {
                     await dwarf.motor.joystickStop();
-                    report("motor_stopped", {
-                        reason: "command_error"
-                    });
+                    report("motor_stopped", { reason: "command_error" });
                 } catch (stopError) {
-                    report("motor_error", {
-                        message:
-                            stopError?.message || String(stopError)
-                    });
+                    report("motor_error", { message: stopError?.message || String(stopError) });
                 }
             }
         }
@@ -286,10 +203,7 @@ function moveMotor(direction, strength = MOTOR_STRENGTH) {
 
 function startWatchdog() {
     stopTimer = setInterval(() => {
-        if (
-            currentDirection !== null &&
-            Date.now() - lastCommandTime > WATCHDOG_MS
-        ) {
+        if (currentDirection !== null && Date.now() - lastCommandTime > WATCHDOG_MS) {
             stopMotor("watchdog_timeout");
         }
     }, WATCHDOG_INTERVAL_MS);
@@ -297,29 +211,75 @@ function startWatchdog() {
 
 async function handleCommand(command) {
     if (typeof command === "string") {
-        if (command.trim().toLowerCase() === "shutdown") {
-            await shutdown();
-        }
+        if (command.trim().toLowerCase() === "shutdown") await shutdown();
         return;
     }
-
     if (!command || typeof command !== "object") return;
 
     if (command.action === "move") {
         moveMotor(command.direction, command.strength);
-
     } else if (command.action === "stop") {
         await stopMotor("user_requested");
-
     } else if (command.action === "capture_photo") {
         try {
             await capturePhoto(command.outputDir);
         } catch (error) {
-            report("photo_capture_failed", {
-                message: error?.message || String(error)
-            });
+            report("photo_capture_failed", { message: error?.message || String(error) });
         }
-
+    } else if (command.action === "camera_focus_start") {
+        if (![0, 1].includes(command.direction)) return;
+        await queueCameraOperation("manual_focus", async () => {
+            await ensureTeleCameraReady();
+            await dwarf.focus.startManualContinuous(command.direction);
+        });
+    } else if (command.action === "camera_focus_step") {
+        if (![0, 1].includes(command.direction)) return;
+        try {
+            await ensureTeleCameraReady();
+            void dwarf.sendCommandNoWait(Command.FOCUS_MANUAL_SINGLE_STEP_FOCUS, { direction: command.direction });
+            report("camera_focus_step_sent", { direction: command.direction });
+        } catch (error) {
+            report("camera_command_result", { action: "manual_focus_step", success: false, message: error?.message || String(error) });
+        }
+    } else if (command.action === "camera_focus_stop") {
+        await queueCameraOperation("manual_focus_stop", async () => {
+            await dwarf.focus.stopManualContinuous();
+        });
+    } else if (command.action === "camera_set_filter") {
+        const value = FILTER_VALUES[command.filter];
+        if (value === undefined) {
+            report("camera_command_result", {
+                action: "filter",
+                success: false,
+                message: "Unsupported filter selection."
+            });
+            return;
+        }
+        await queueCameraOperation("filter", async () => {
+            await ensureTeleCameraReady();
+            await dwarf.sendCommandNoWait(FILTER_COMMAND, {
+                paramId: FILTER_PARAM_ID,
+                value
+            });
+        });
+    } else if (command.action === "camera_set_gain") {
+        const value = Number(command.value);
+        if (!Number.isInteger(value) || value < 0 || value > 240) {
+            report("camera_command_result", {
+                action: "gain",
+                success: false,
+                message: "Gain must be an integer from 0 to 240."
+            });
+            return;
+        }
+        await queueCameraOperation("gain", async () => {
+            await ensureTeleCameraReady();
+            await dwarf.cameraTele.setGain(value);
+            // DWARF Mini can switch exposure to a fixed shutter value when
+            // gain changes. Restore automatic exposure immediately afterward.
+            // The SDK protocol uses mode 0 for Auto and mode 1 for Manual.
+            await dwarf.cameraTele.setExposureMode(0);
+        });
     } else if (command.action === "shutdown") {
         await shutdown();
     }
@@ -327,44 +287,35 @@ async function handleCommand(command) {
 
 async function shutdown() {
     if (shuttingDown) return;
-
     shuttingDown = true;
-
     report("disconnecting");
-
     if (stopTimer) {
         clearInterval(stopTimer);
         stopTimer = null;
     }
-
-    // Invalidate queued movement and send a final stop.
     await stopMotor("shutdown");
-
+    if (typeof focusPositionUnsubscribe === "function") {
+        focusPositionUnsubscribe();
+        focusPositionUnsubscribe = null;
+    }
     if (typeof batteryUnsubscribe === "function") {
         batteryUnsubscribe();
         batteryUnsubscribe = null;
     }
-
     if (dwarf) {
         try {
             await dwarf.disconnect();
         } catch (error) {
-            console.error(
-                "Disconnect error:",
-                error?.message || error
-            );
+            console.error("Disconnect error:", error?.message || error);
         }
-
         dwarf = null;
     }
-
     report("offline");
     process.exit(0);
 }
 
 async function main() {
     report("connecting", { host });
-
     dwarf = new DwarfClient({
         host,
         deviceType: DeviceType.DWARF_MINI,
@@ -375,107 +326,53 @@ async function main() {
         requestTimeout: 10000,
         logLevel: "warn"
     });
-
     await dwarf.connect();
-
-    report("connected", {
-        host,
-        connected: dwarf.connected
+    report("connected", { host, connected: dwarf.connected });
+    focusPositionUnsubscribe = dwarf.on(Command.NOTIFY_FOCUS_POSITION, (packet, decoded) => {
+        const position = Number(decoded?.pos);
+        if (Number.isFinite(position)) report("focus_position", { position });
     });
-
-    batteryUnsubscribe = dwarf.on(
-        Command.NOTIFY_ELE,
-        (packet, decoded) => {
-            const rawLevel =
-                decoded?.percentage ?? decoded?.level;
-
-            const level = Number(rawLevel);
-
-            if (
-                rawLevel === undefined ||
-                rawLevel === null ||
-                !Number.isFinite(level) ||
-                level < 0 ||
-                level > 100
-            ) {
-                console.error(
-                    "Invalid battery notification:",
-                    decoded
-                );
-                return;
-            }
-
-            report("battery", {
-                level: Math.round(level)
-            });
+    batteryUnsubscribe = dwarf.on(Command.NOTIFY_ELE, (packet, decoded) => {
+        const rawLevel = decoded?.percentage ?? decoded?.level;
+        const level = Number(rawLevel);
+        if (rawLevel === undefined || rawLevel === null || !Number.isFinite(level) || level < 0 || level > 100) {
+            console.error("Invalid battery notification:", decoded);
+            return;
         }
-    );
-
-    startWatchdog();
-
-    report("listening", {
-        message: "SDK bridge ready for telescope and motor commands."
+        report("battery", { level: Math.round(level) });
     });
+    startWatchdog();
+    report("listening", { message: "SDK bridge ready for telescope and motor commands." });
 }
 
-// Receive JSON commands from the Python application.
 process.stdin.setEncoding("utf8");
-
 process.stdin.on("data", data => {
     inputBuffer += data;
-
     while (inputBuffer.includes("\n")) {
         const newlineIndex = inputBuffer.indexOf("\n");
-
-        const line = inputBuffer
-            .slice(0, newlineIndex)
-            .trim();
-
+        const line = inputBuffer.slice(0, newlineIndex).trim();
         inputBuffer = inputBuffer.slice(newlineIndex + 1);
-
         if (!line) continue;
-
         try {
             const command = JSON.parse(line);
-
             handleCommand(command).catch(error => {
-                console.error(
-                    "Command handling error:",
-                    error?.message || error
-                );
+                console.error("Command handling error:", error?.message || error);
             });
         } catch {
             handleCommand(line).catch(error => {
-                console.error(
-                    "Command handling error:",
-                    error?.message || error
-                );
+                console.error("Command handling error:", error?.message || error);
             });
         }
     }
 });
-
-// Stop safely if Python closes its input.
-process.stdin.on("end", () => {
-    shutdown();
-});
-
+process.stdin.on("end", () => { shutdown(); });
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
-
 main().catch(async error => {
-    console.error(
-        "DWARF Mini SDK connection failed:",
-        error?.message || error
-    );
-
+    console.error("DWARF Mini SDK connection failed:", error?.message || error);
     if (dwarf) {
-        try {
-            await dwarf.disconnect();
-        } catch {}
-
+        try { await dwarf.disconnect(); } catch {}
         dwarf = null;
     }
-
     process.exitCode = 1;
 });

@@ -17,6 +17,8 @@ class TelescopeService(QObject):
     motor_status_changed = Signal(str)
     photo_captured = Signal(str)
     photo_capture_failed = Signal(str)
+    camera_command_result = Signal(str, bool, str)
+    focus_position_changed = Signal(int)
 
     DIRECTIONS = {
         "right",
@@ -42,6 +44,7 @@ class TelescopeService(QObject):
         self._stopping = False
         self._stdout_buffer = ""
         self._motor_direction: str | None = None
+        self._latest_focus_position: int | None = None
 
         self._project_root = Path(__file__).resolve().parents[2]
         self._bridge_script = (
@@ -90,6 +93,7 @@ class TelescopeService(QObject):
             return False
 
         self._host = host
+        self._latest_focus_position = None
         self._stopping = False
         self._stdout_buffer = ""
         self._motor_direction = None
@@ -136,6 +140,10 @@ class TelescopeService(QObject):
             != QProcess.ProcessState.NotRunning
             and not self._stopping
         )
+
+    @property
+    def latest_focus_position(self) -> int | None:
+        return self._latest_focus_position
 
     def move(
         self,
@@ -202,6 +210,33 @@ class TelescopeService(QObject):
             "outputDir": folder,
         })
     
+    def camera_focus_start(self, direction: int) -> bool:
+        if direction not in (0, 1) or not self.is_connected():
+            return False
+        return self._send_command({"action": "camera_focus_start", "direction": direction})
+
+    def camera_focus_step(self, direction: int) -> bool:
+        if direction not in (0, 1) or not self.is_connected():
+            return False
+        return self._send_command({"action": "camera_focus_step", "direction": direction})
+
+    def camera_focus_stop(self) -> bool:
+        if not self.is_connected():
+            return False
+        return self._send_command({"action": "camera_focus_stop"})
+
+    def set_camera_filter(self, camera_filter: str) -> bool:
+        if camera_filter not in ("astro", "duo-band") or not self.is_connected():
+            return False
+        return self._send_command({"action": "camera_set_filter", "filter": camera_filter})
+
+    def set_camera_gain(self, value: int) -> bool:
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 240:
+            return False
+        if not self.is_connected():
+            return False
+        return self._send_command({"action": "camera_set_gain", "value": value})
+
     def _send_command(self, command: dict) -> bool:
         if self._process.state() != QProcess.ProcessState.Running:
             return False
@@ -299,6 +334,19 @@ class TelescopeService(QObject):
         elif event == "motor_stopped":
             self.motor_status_changed.emit("stopped")
             
+        elif event == "focus_position":
+            position = message.get("position")
+            if isinstance(position, int) and not isinstance(position, bool):
+                self._latest_focus_position = position
+                self.focus_position_changed.emit(position)
+
+        elif event == "camera_command_result":
+            self.camera_command_result.emit(
+                str(message.get("action", "camera")),
+                message.get("success") is True,
+                str(message.get("message", "Camera command completed.")),
+            )
+
         elif event == "photo_captured":
             self.photo_captured.emit(message.get("path", ""))
 
