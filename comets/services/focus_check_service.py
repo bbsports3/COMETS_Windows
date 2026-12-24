@@ -31,6 +31,9 @@ class FocusCheckService(QObject):
         self._start_position = None
         self._position_before_step = None
         self._last_direction = None
+        self._near_step_delta = None
+        self._restoring = False
+        self._restore_steps = 0
         self._steps_remaining = 0
         self._frames_remaining = 0
         self._scores = {}
@@ -76,6 +79,9 @@ class FocusCheckService(QObject):
         self._position = position
         self._start_position = position
         self._scores = {}
+        self._near_step_delta = None
+        self._restoring = False
+        self._restore_steps = 0
         self._frames_remaining = self.FRAME_SETTLE_COUNT
         self.status_changed.emit("Checking focus around the current position…")
         self._timer.start(self.FRAME_TIMEOUT_MS)
@@ -86,7 +92,10 @@ class FocusCheckService(QObject):
             return
         self._timer.stop()
         self._pace_timer.stop()
-        self._finish(False, "Quick focus check cancelled.")
+        if self._position != self._start_position:
+            self._restore_to_start("Quick focus check cancelled.")
+        else:
+            self._finish(False, "Quick focus check cancelled.")
 
     def _on_frame(self, image) -> None:
         if image.isNull():
@@ -140,12 +149,23 @@ class FocusCheckService(QObject):
         self._timer.start(self.POSITION_TIMEOUT_MS)
 
     def _on_focus_position(self, position: int) -> None:
-        if not self._running or self._phase != "step_wait":
+        if not self._running or self._phase not in ("step_wait", "restore_wait"):
             return
         if position == self._position_before_step:
             return
         self._timer.stop()
+        previous_position = self._position
         self._position = position
+
+        if self._phase == "restore_wait":
+            if self._position == self._start_position:
+                self._finish(False, "Quick focus check stopped; original focus restored.")
+            else:
+                self._send_restore_step()
+            return
+
+        if self._last_direction == self.NEAR and self._near_step_delta is None:
+            self._near_step_delta = position - previous_position
         self._steps_remaining -= 1
         if self._steps_remaining > 0:
             self._pace_timer.start(self.STEP_INTERVAL_MS)
@@ -204,10 +224,52 @@ class FocusCheckService(QObject):
     def _on_timeout(self) -> None:
         if not self._running:
             return
+        if self._position != self._start_position and self._near_step_delta:
+            self._restore_to_start(
+                "Quick focus check timed out; restoring the original focus position."
+            )
+            return
         self._finish(
             False,
-            "Quick focus check timed out; keeping the current focus position.",
+            "Quick focus check timed out; no further focus commands were sent.",
         )
+
+    def _restore_to_start(self, reason: str) -> None:
+        self._timer.stop()
+        self._pace_timer.stop()
+        self._restoring = True
+        self._restore_reason = reason
+        self._restore_steps = 0
+        self.status_changed.emit("Restoring the original focus position…")
+        self._send_restore_step()
+
+    def _send_restore_step(self) -> None:
+        if not self._running:
+            return
+        if self._position == self._start_position:
+            self._finish(False, self._restore_reason)
+            return
+        if self._restore_steps >= 8 or not self._near_step_delta:
+            self._finish(
+                False,
+                "Quick focus check stopped; unable to confirm restoration "
+                "to the original focus position.",
+            )
+            return
+        toward_start = (
+            self._start_position - self._position
+        ) * self._near_step_delta
+        direction = self.NEAR if toward_start > 0 else self.FAR
+        self._position_before_step = self._position
+        if not self.telescope.camera_focus_step(direction):
+            self._finish(
+                False,
+                "Quick focus check stopped; restoration command failed.",
+            )
+            return
+        self._restore_steps += 1
+        self._phase = "restore_wait"
+        self._timer.start(self.POSITION_TIMEOUT_MS)
 
     def _finish(self, needs_refocus: bool, message: str) -> None:
         self._timer.stop()
