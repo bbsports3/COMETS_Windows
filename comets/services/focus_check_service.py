@@ -139,10 +139,8 @@ class FocusCheckService(QObject):
             return
         self._position_before_step = self._position
         if not self.telescope.camera_focus_step(self._last_direction):
-            self._finish(
-                False,
-                "Quick focus check could not move the focus motor; "
-                "using the current focus.",
+            self._stop_with_restore(
+                "Quick focus check could not move the focus motor."
             )
             return
         self._phase = "step_wait"
@@ -177,10 +175,8 @@ class FocusCheckService(QObject):
             self._begin_sample("near_sample")
         elif self._after_sample == "near_return":
             if self._position != self._start_position:
-                self._finish(
-                    False,
-                    "Quick focus check could not return to its starting position; "
-                    "stopping the check.",
+                self._stop_with_restore(
+                    "Quick focus check could not return to its starting position."
                 )
                 return
             self.status_changed.emit("Checking a nearby FAR focus position…")
@@ -189,9 +185,8 @@ class FocusCheckService(QObject):
             self._begin_sample("far_sample")
         elif self._after_sample == "finish":
             if self._position != self._start_position:
-                self._finish(
-                    False,
-                    "Quick focus check could not restore the starting position.",
+                self._stop_with_restore(
+                    "Quick focus check could not restore the starting position."
                 )
                 return
             needs_refocus = self.should_refocus(
@@ -241,6 +236,12 @@ class FocusCheckService(QObject):
             "Quick focus check timed out; no further focus commands were sent.",
         )
 
+    def _stop_with_restore(self, reason: str) -> None:
+        if self._position != self._start_position and self._near_step_delta:
+            self._restore_to_start(reason)
+        else:
+            self._finish(False, reason)
+
     def _restore_to_start(self, reason: str) -> None:
         self._timer.stop()
         self._pace_timer.stop()
@@ -283,4 +284,5 @@ class FocusCheckService(QObject):
         self._pace_timer.stop()
         self._running = False
         self._phase = "idle"
+        self._restoring = False
         self.finished.emit(needs_refocus, message)
