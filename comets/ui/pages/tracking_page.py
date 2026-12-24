@@ -44,8 +44,6 @@ from comets.services.mosaic_service import (
     V_FOV,
     TELE_H_FOV,
     TELE_V_FOV,
-    TELE_BORESIGHT_OFFSET_X,
-    TELE_BORESIGHT_OFFSET_Y,
 )
 
 
@@ -961,11 +959,11 @@ class TrackingPage(QWidget):
                 # not the geometric center of the wide-camera frame.
                 dx = (
                     (x + width / 2.0)
-                    - (frame_width / 2.0 + TELE_BORESIGHT_OFFSET_X)
+                    - (frame_width / 2.0 + self.settings.tele_boresight_offset_x)
                 )
                 dy = (
                     (y + height / 2.0)
-                    - (frame_height / 2.0 + TELE_BORESIGHT_OFFSET_Y)
+                    - (frame_height / 2.0 + self.settings.tele_boresight_offset_y)
                 )
                 self.auto_center.update(
                     dx,
@@ -1142,10 +1140,10 @@ class TrackingPage(QWidget):
         tele_height = crop_height * TELE_V_FOV / V_FOV
 
         tele_center_x = (
-            frame_width / 2 + TELE_BORESIGHT_OFFSET_X - crop_x
+            frame_width / 2 + self.settings.tele_boresight_offset_x - crop_x
         )
         tele_center_y = (
-            frame_height / 2 + TELE_BORESIGHT_OFFSET_Y - crop_y
+            frame_height / 2 + self.settings.tele_boresight_offset_y - crop_y
         )
 
         painter = QPainter(display_image)
