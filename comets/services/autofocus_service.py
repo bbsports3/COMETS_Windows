@@ -225,10 +225,10 @@ class AutofocusService(QObject):
             if score > self._best_score:
                 self._best_score = score
                 self._best_position = self._position
+            self._fine_steps_remaining -= 1
             if self._fine_steps_remaining <= 0:
                 self._begin_return_to_best()
             else:
-                self._fine_steps_remaining -= 1
                 self._pace_timer.start(self.STEP_INTERVAL_MS)
             return
 
