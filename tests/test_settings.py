@@ -13,6 +13,7 @@ class SettingsTests(unittest.TestCase):
                 camera_configured=True,
                 tele_boresight_offset_x=62,
                 tele_boresight_offset_y=-13,
+                target_selection_magnification_enabled=True,
             )
             save_settings(settings, path)
             loaded = load_settings(path)
@@ -21,6 +22,7 @@ class SettingsTests(unittest.TestCase):
             self.assertTrue(loaded.camera_configured)
             self.assertEqual(loaded.tele_boresight_offset_x, 62)
             self.assertEqual(loaded.tele_boresight_offset_y, -13)
+            self.assertTrue(loaded.target_selection_magnification_enabled)
 
     def test_save_and_load(self):
         with tempfile.TemporaryDirectory() as folder:
