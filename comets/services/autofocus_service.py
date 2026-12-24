@@ -48,6 +48,7 @@ class AutofocusService(QObject):
     MAX_RETURN_STEPS = 160
     FRAME_SETTLE_COUNT = 2
     POSITION_TIMEOUT_MS = 3000
+    FRAME_TIMEOUT_MS = 3000
     STEP_INTERVAL_MS = 100
     SHARPNESS_IMPROVEMENT = 0.01
     SHARPNESS_DECLINE = 0.015
@@ -120,6 +121,7 @@ class AutofocusService(QObject):
         self._return_steps = 0
         self._frames_remaining = self.FRAME_SETTLE_COUNT
         self.status_changed.emit("Measuring starting focus…")
+        self._timer.start(self.FRAME_TIMEOUT_MS)
         return True
 
     def cancel(self) -> None:
@@ -166,6 +168,7 @@ class AutofocusService(QObject):
         if self._fine_scanning:
             self._phase = "settling"
             self._frames_remaining = self.FRAME_SETTLE_COUNT
+            self._timer.start(self.FRAME_TIMEOUT_MS)
             self.status_changed.emit(
                 f"Fine focus check at position {self._position:,}…"
             )
@@ -178,6 +181,7 @@ class AutofocusService(QObject):
         else:
             self._phase = "settling"
             self._frames_remaining = self.FRAME_SETTLE_COUNT
+            self._timer.start(self.FRAME_TIMEOUT_MS)
             self.status_changed.emit(
                 f"Checking focus at position {self._position:,}…"
             )
@@ -320,10 +324,17 @@ class AutofocusService(QObject):
             self._send_next_step()
 
     def _on_timeout(self) -> None:
-        if self._running and self._phase == "step_wait":
+        if not self._running:
+            return
+        if self._phase == "step_wait":
             self._finish(
                 "Autofocus stopped: the Mini did not report the focus-position change. "
                 "No further focus commands were sent."
+            )
+        elif self._phase in ("baseline", "settling"):
+            self._finish(
+                "Autofocus stopped: the telephoto stream did not provide the required "
+                "focus-measurement frames in time. Focus was left at its current position."
             )
 
     def _finish_success(self) -> None:
