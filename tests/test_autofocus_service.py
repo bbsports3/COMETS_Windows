@@ -57,6 +57,18 @@ class AutofocusMetricTests(unittest.TestCase):
     def test_null_image_is_rejected(self):
         self.assertEqual(focus_sharpness(QImage()), 0.0)
 
+    def test_single_sharp_region_does_not_dominate_scene_focus_score(self):
+        image = np.zeros((120, 160), dtype=np.uint8)
+        pattern = (np.indices((24, 32)).sum(axis=0) % 2 * 255).astype(np.uint8)
+        image[24:48, 32:64] = pattern
+        score = focus_sharpness(self._image(image))
+        self.assertLess(score, 1.0)
+
+    def test_detail_across_scene_produces_positive_focus_score(self):
+        pattern = (np.indices((120, 160)).sum(axis=0) % 2 * 255).astype(np.uint8)
+        score = focus_sharpness(self._image(pattern))
+        self.assertGreater(score, 1.0)
+
 
 class AutofocusSearchTests(unittest.TestCase):
     @classmethod
