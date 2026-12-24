@@ -208,7 +208,7 @@ class CameraPage(QWidget):
         )
         mosaic_layout = QVBoxLayout(mosaic_group)
         self.mosaic_per_tile_autofocus_check = QCheckBox(
-            "Autofocus before each Mosaic tile"
+            "Enable intelligent per-tile autofocus"
         )
         self.mosaic_per_tile_autofocus_check.setMinimumHeight(42)
         self.mosaic_per_tile_autofocus_check.setChecked(
@@ -219,9 +219,9 @@ class CameraPage(QWidget):
         )
         mosaic_layout.addWidget(self.mosaic_per_tile_autofocus_check)
         mosaic_hint = QLabel(
-            "When enabled, COMETS runs autofocus after each tile is aligned "
-            "and before its photo is captured. This can add significant time "
-            "to each tile."
+            "COMETS fully autofocuses the first tile, then quickly checks "
+            "nearby focus positions on later tiles. Full autofocus runs again "
+            "only when the check finds a noticeably sharper position."
         )
         mosaic_hint.setWordWrap(True)
         mosaic_hint.setObjectName("Subtitle")
