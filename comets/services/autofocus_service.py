@@ -49,7 +49,7 @@ class AutofocusService(QObject):
     STEP_INTERVAL_MS = 100
     SHARPNESS_IMPROVEMENT = 0.01
     SHARPNESS_DECLINE = 0.015
-    MIN_SHARPNESS = 1.0
+    MIN_SHARPNESS = 0.05
 
     def __init__(self, telescope, camera, parent=None):
         super().__init__(parent)
