@@ -153,6 +153,19 @@ class AutofocusSearchTests(unittest.TestCase):
         self.assertFalse(self.service.is_running)
         self.assertEqual(self.telescope.commands, [])
 
+    def test_return_to_best_has_a_hard_step_limit(self):
+        service = self.service
+        service._returning = True
+        service._position = 500
+        service._best_position = 100
+        service._near_position_delta = 1
+        service._return_steps = service.MAX_RETURN_STEPS
+
+        service._send_next_step()
+
+        self.assertFalse(service.is_running)
+        self.assertEqual(self.telescope.commands, [])
+
 
 if __name__ == "__main__":
     unittest.main()
