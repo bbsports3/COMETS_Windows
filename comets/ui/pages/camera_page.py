@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 
 from comets.config.settings import AppSettings, save_settings
 from comets.core.models import ConnectionState
+from comets.services.autofocus_service import AutofocusService
 from comets.services.camera_service import CameraService
 from comets.services.telescope_service import TelescopeService
 
@@ -31,6 +32,7 @@ class CameraPage(QWidget):
         self.settings = settings
         self.telescope = telescope
         self.camera = camera
+        self.autofocus = AutofocusService(telescope, camera, self)
         self._tele_image = None
         self._focus_hold_direction = None
         self._focus_hold_timer = QTimer(self)
@@ -141,6 +143,8 @@ class CameraPage(QWidget):
         self.telescope.status_changed.connect(self._on_connection_status)
         self.telescope.camera_command_result.connect(self._on_camera_command_result)
         self.telescope.focus_position_changed.connect(self._on_focus_position)
+        self.autofocus.status_changed.connect(self.operation_status.setText)
+        self.autofocus.running_changed.connect(self._on_autofocus_running_changed)
         self.camera.tele_frame_ready.connect(self.show_tele_frame)
         self._on_connection_status(self.telescope.status())
 
@@ -175,25 +179,32 @@ class CameraPage(QWidget):
 
     def _on_connection_status(self, status):
         connected = status.state == ConnectionState.CONNECTED
-        for control in (
-            self.far_button,
-            self.near_button,
-            self.autofocus_button,
-            self.apply_button,
-        ):
-            control.setEnabled(connected)
-        self.connection_status.setText(
-            "DWARF Mini connected. Camera controls are ready."
-            if connected
-            else status.message
-        )
         if not connected:
+            self.autofocus.cancel()
             self._focus_hold_timer.stop()
             self._focus_hold_direction = None
             self.focus_position.setText("Focus position: —")
             self._tele_image = None
             self.preview.setPixmap(QPixmap())
-            self.preview.setText("TELEPHOTO CAMERA\n\nConnect to the DWARF Mini to start preview.")
+            self.preview.setText("TELEPHOTO CAMERA\\n\\nConnect to the DWARF Mini to start preview.")
+        self.connection_status.setText(
+            "DWARF Mini connected. Camera controls are ready."
+            if connected
+            else status.message
+        )
+        self._on_autofocus_running_changed(self.autofocus.is_running)
+
+    def _on_autofocus_running_changed(self, running: bool):
+        connected = self._connected()
+        self.far_button.setEnabled(connected and not running)
+        self.near_button.setEnabled(connected and not running)
+        self.apply_button.setEnabled(connected and not running)
+        self.filter_combo.setEnabled(connected and not running)
+        self.gain_spin.setEnabled(connected and not running)
+        self.autofocus_button.setEnabled(connected)
+        self.autofocus_button.setText(
+            "CANCEL AUTOFOCUS" if running else "AUTOFOCUS"
+        )
 
     def _focus_pressed(self, direction: int):
         if not self._connected():
@@ -227,11 +238,12 @@ class CameraPage(QWidget):
         self.focus_position.setText(f"Focus position: {position:,}")
 
     def _autofocus(self):
+        if self.autofocus.is_running:
+            self.autofocus.cancel()
+            return
         if not self._connected():
             return
-        self.operation_status.setText("Autofocus command sent...")
-        if not self.telescope.camera_autofocus():
-            self.operation_status.setText("Could not send autofocus command.")
+        self.autofocus.start()
 
     def _apply_and_remember(self):
         if not self._connected():
