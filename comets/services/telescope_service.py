@@ -231,7 +231,7 @@ class TelescopeService(QObject):
         return self._send_command({"action": "camera_set_filter", "filter": camera_filter})
 
     def set_camera_gain(self, value: int) -> bool:
-        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 100:
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 240:
             return False
         if not self.is_connected():
             return False
