@@ -118,6 +118,9 @@ class SelectionMagnificationTests(unittest.TestCase):
         page._tracking_result = None
         page.stop_button = self.FakeButtonState()
         page.view = self.FakeLabel()
+        page.tracking_status = type(
+            "StatusLabel", (), {"setText": lambda self, value: setattr(self, "text", value)}
+        )()
         page.settings = type(
             "Settings", (), {"target_selection_magnification_enabled": True}
         )()
@@ -212,6 +215,7 @@ class TargetRemovalButtonTests(unittest.TestCase):
         page.select_button = self.FakeButton()
         page.tracking_status = self.FakeLabel()
         page._refresh_auto_button = lambda: None
+        page._cancel_selection_magnification = lambda: None
         page._update_wide_display = lambda result: setattr(
             page, "displayed_result", result
         )
@@ -233,6 +237,7 @@ class TargetRemovalButtonTests(unittest.TestCase):
         page._target_selected = False
         page.prompted = False
         page._select_target_prompt = lambda: setattr(page, "prompted", True)
+        page._cancel_selection_magnification = lambda: None
 
         TrackingPage._on_select_remove_target(page)
 
