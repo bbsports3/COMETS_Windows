@@ -153,6 +153,29 @@ class AutofocusSearchTests(unittest.TestCase):
         self.assertFalse(self.service.is_running)
         self.assertEqual(self.telescope.commands, [])
 
+    def test_camera_frame_timeout_stops_baseline_measurement(self):
+        service = self.service
+        service._phase = "baseline"
+        service._frames_remaining = service.FRAME_SETTLE_COUNT
+
+        service._on_timeout()
+
+        self.assertFalse(service.is_running)
+        self.assertEqual(service._phase, "idle")
+        self.assertEqual(self.telescope.commands, [])
+
+    def test_camera_frame_timeout_stops_settling_without_another_step(self):
+        service = self.service
+        service._phase = "settling"
+        service._position = 104
+        service._frames_remaining = service.FRAME_SETTLE_COUNT
+
+        service._on_timeout()
+
+        self.assertFalse(service.is_running)
+        self.assertEqual(service._phase, "idle")
+        self.assertEqual(self.telescope.commands, [])
+
     def test_return_to_best_has_a_hard_step_limit(self):
         service = self.service
         service._returning = True
