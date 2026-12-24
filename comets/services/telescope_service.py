@@ -18,6 +18,7 @@ class TelescopeService(QObject):
     photo_captured = Signal(str)
     photo_capture_failed = Signal(str)
     camera_command_result = Signal(str, bool, str)
+    focus_position_changed = Signal(int)
 
     DIRECTIONS = {
         "right",
@@ -208,6 +209,11 @@ class TelescopeService(QObject):
             return False
         return self._send_command({"action": "camera_focus_start", "direction": direction})
 
+    def camera_focus_step(self, direction: int) -> bool:
+        if direction not in (0, 1) or not self.is_connected():
+            return False
+        return self._send_command({"action": "camera_focus_step", "direction": direction})
+
     def camera_focus_stop(self) -> bool:
         if not self.is_connected():
             return False
@@ -327,6 +333,11 @@ class TelescopeService(QObject):
         elif event == "motor_stopped":
             self.motor_status_changed.emit("stopped")
             
+        elif event == "focus_position":
+            position = message.get("position")
+            if isinstance(position, int):
+                self.focus_position_changed.emit(position)
+
         elif event == "camera_command_result":
             self.camera_command_result.emit(
                 str(message.get("action", "camera")),
