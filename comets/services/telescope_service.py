@@ -44,6 +44,7 @@ class TelescopeService(QObject):
         self._stopping = False
         self._stdout_buffer = ""
         self._motor_direction: str | None = None
+        self._latest_focus_position: int | None = None
 
         self._project_root = Path(__file__).resolve().parents[2]
         self._bridge_script = (
@@ -138,6 +139,10 @@ class TelescopeService(QObject):
             != QProcess.ProcessState.NotRunning
             and not self._stopping
         )
+
+    @property
+    def latest_focus_position(self) -> int | None:
+        return self._latest_focus_position
 
     def move(
         self,
@@ -335,7 +340,8 @@ class TelescopeService(QObject):
             
         elif event == "focus_position":
             position = message.get("position")
-            if isinstance(position, int):
+            if isinstance(position, int) and not isinstance(position, bool):
+                self._latest_focus_position = position
                 self.focus_position_changed.emit(position)
 
         elif event == "camera_command_result":
