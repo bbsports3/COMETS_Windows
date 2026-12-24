@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QSpinBox,
     QGroupBox,
+    QScrollArea,
 )
 
 from comets.config.settings import AppSettings, save_settings
@@ -40,7 +41,14 @@ class CameraPage(QWidget):
         self._focus_hold_timer.setInterval(250)
         self._focus_hold_timer.timeout.connect(self._begin_continuous_focus)
 
-        layout = QVBoxLayout(self)
+        page_layout = QVBoxLayout(self)
+        self.scroll_area = QScrollArea(self)
+        self.scroll_area.setWidgetResizable(True)
+        page_layout.addWidget(self.scroll_area)
+        content = QWidget()
+        self.scroll_area.setWidget(content)
+        layout = QVBoxLayout(content)
+
         title = QLabel("CAMERA")
         title.setObjectName("PageTitle")
         layout.addWidget(title)
@@ -57,6 +65,10 @@ class CameraPage(QWidget):
         self.connection_status.setWordWrap(True)
         layout.addWidget(self.connection_status)
 
+        # Focus section: live image and all manual/automatic focus controls.
+        focus_group = QGroupBox("FOCUS")
+        focus_layout = QVBoxLayout(focus_group)
+
         preview_group = QGroupBox("LIVE TELEPHOTO PREVIEW")
         preview_layout = QVBoxLayout(preview_group)
         self.preview = QLabel("TELEPHOTO CAMERA\n\nWaiting for live video...")
@@ -70,10 +82,8 @@ class CameraPage(QWidget):
         preview_hint = QLabel("Use this image to judge focus changes in real time.")
         preview_hint.setObjectName("Subtitle")
         preview_layout.addWidget(preview_hint)
-        layout.addWidget(preview_group, 1)
+        focus_layout.addWidget(preview_group)
 
-        focus_group = QGroupBox("TELEPHOTO FOCUS")
-        focus_layout = QVBoxLayout(focus_group)
         self.focus_position = QLabel("Focus position: —")
         self.focus_position.setObjectName("FocusPosition")
         self.focus_position.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -107,51 +117,57 @@ class CameraPage(QWidget):
         focus_layout.addWidget(self.autofocus_button)
         layout.addWidget(focus_group)
 
-        setup_group = QGroupBox("CAMERA SETUP")
-        setup_layout = QGridLayout(setup_group)
+        # Camera parameters are operational settings sent to the DWARF Mini.
+        params_group = QGroupBox("CAMERA PARAMETERS")
+        params_layout = QGridLayout(params_group)
 
-        setup_layout.addWidget(QLabel("Telephoto filter"), 0, 0)
+        params_layout.addWidget(QLabel("Telephoto filter"), 0, 0)
         self.filter_combo = QComboBox()
         self.filter_combo.addItem("Astro", "astro")
         self.filter_combo.addItem("Duo-Band", "duo-band")
         index = self.filter_combo.findData(self.settings.camera_filter)
         if index >= 0:
             self.filter_combo.setCurrentIndex(index)
-        setup_layout.addWidget(self.filter_combo, 0, 1)
+        params_layout.addWidget(self.filter_combo, 0, 1)
 
-        setup_layout.addWidget(QLabel("Gain (0–240)"), 1, 0)
+        params_layout.addWidget(QLabel("Gain (0–240)"), 1, 0)
         self.gain_spin = QSpinBox()
         self.gain_spin.setRange(0, 240)
         self.gain_spin.setValue(max(0, min(240, int(self.settings.camera_gain))))
         self.gain_spin.setSuffix("")
-        setup_layout.addWidget(self.gain_spin, 1, 1)
+        params_layout.addWidget(self.gain_spin, 1, 1)
+        layout.addWidget(params_group)
 
-        setup_layout.addWidget(QLabel("Telephoto boresight X (px)"), 2, 0)
+        # Calibration offsets are local alignment settings, not camera commands.
+        calibration_group = QGroupBox("CAMERA CALIBRATION")
+        calibration_layout = QGridLayout(calibration_group)
+
+        calibration_layout.addWidget(QLabel("Telephoto boresight X (px)"), 0, 0)
         self.boresight_x_spin = QSpinBox()
         self.boresight_x_spin.setRange(-1000, 1000)
         self.boresight_x_spin.setValue(max(-1000, min(1000, int(self.settings.tele_boresight_offset_x))))
-        setup_layout.addWidget(self.boresight_x_spin, 2, 1)
+        calibration_layout.addWidget(self.boresight_x_spin, 0, 1)
 
-        setup_layout.addWidget(QLabel("Telephoto boresight Y (px)"), 3, 0)
+        calibration_layout.addWidget(QLabel("Telephoto boresight Y (px)"), 1, 0)
         self.boresight_y_spin = QSpinBox()
         self.boresight_y_spin.setRange(-1000, 1000)
         self.boresight_y_spin.setValue(max(-1000, min(1000, int(self.settings.tele_boresight_offset_y))))
-        setup_layout.addWidget(self.boresight_y_spin, 3, 1)
+        calibration_layout.addWidget(self.boresight_y_spin, 1, 1)
 
         boresight_hint = QLabel(
             "Offsets are measured from the wide-image center. Positive X is right; positive Y is down."
         )
         boresight_hint.setWordWrap(True)
         boresight_hint.setObjectName("Subtitle")
-        setup_layout.addWidget(boresight_hint, 4, 0, 1, 2)
+        calibration_layout.addWidget(boresight_hint, 2, 0, 1, 2)
+        layout.addWidget(calibration_group)
 
-        self.apply_button = QPushButton("APPLY & REMEMBER CAMERA SETUP")
+        self.apply_button = QPushButton("APPLY & REMEMBER SETTINGS")
         self.apply_button.setObjectName("ActionButton")
         self.apply_button.setMinimumHeight(56)
         self.apply_button.setEnabled(False)
         self.apply_button.clicked.connect(self._apply_and_remember)
-        setup_layout.addWidget(self.apply_button, 5, 0, 1, 2)
-        layout.addWidget(setup_group)
+        layout.addWidget(self.apply_button)
 
         self.operation_status = QLabel(
             "Choose your filter and gain, then apply the setup."
