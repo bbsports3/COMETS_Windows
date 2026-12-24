@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QComboBox,
     QSpinBox,
+    QCheckBox,
     QGroupBox,
     QScrollArea,
     QSizePolicy,
@@ -174,6 +175,32 @@ class CameraPage(QWidget):
         calibration_layout.addWidget(boresight_hint, 2, 0, 1, 2)
         layout.addWidget(calibration_group)
 
+        # Tracking preferences affect target acquisition in the Tracking tab.
+        tracking_group = QGroupBox("TRACKING")
+        tracking_group.setStyleSheet(
+            "QGroupBox { font-size: 15px; font-weight: 700; }"
+        )
+        tracking_layout = QVBoxLayout(tracking_group)
+        self.target_selection_magnification_check = QCheckBox(
+            "Enable target-selection magnification"
+        )
+        self.target_selection_magnification_check.setMinimumHeight(42)
+        self.target_selection_magnification_check.setChecked(
+            bool(self.settings.target_selection_magnification_enabled)
+        )
+        self.target_selection_magnification_check.toggled.connect(
+            self._save_tracking_preference
+        )
+        tracking_layout.addWidget(self.target_selection_magnification_check)
+        tracking_hint = QLabel(
+            "When enabled, the first tap magnifies the selected area to 4×; "
+            "the second tap confirms the target."
+        )
+        tracking_hint.setWordWrap(True)
+        tracking_hint.setObjectName("Subtitle")
+        tracking_layout.addWidget(tracking_hint)
+        layout.addWidget(tracking_group)
+
         self.apply_button = QPushButton("APPLY & REMEMBER SETTINGS")
         self.apply_button.setObjectName("ActionButton")
         self.apply_button.setMinimumHeight(56)
@@ -292,6 +319,16 @@ class CameraPage(QWidget):
             return
         self.autofocus.start()
 
+    def _save_tracking_preference(self, enabled: bool):
+        self.settings.target_selection_magnification_enabled = bool(enabled)
+        save_settings(self.settings)
+        if hasattr(self, "operation_status"):
+            self.operation_status.setText(
+                "Target-selection magnification enabled."
+                if enabled
+                else "Target-selection magnification disabled."
+            )
+
     def _apply_and_remember(self):
         if not self._connected():
             return
@@ -299,6 +336,9 @@ class CameraPage(QWidget):
         self.settings.camera_gain = self.gain_spin.value()
         self.settings.tele_boresight_offset_x = self.boresight_x_spin.value()
         self.settings.tele_boresight_offset_y = self.boresight_y_spin.value()
+        self.settings.target_selection_magnification_enabled = (
+            self.target_selection_magnification_check.isChecked()
+        )
         self.settings.camera_configured = True
         save_settings(self.settings)
         self.operation_status.setText("Saving boresight and applying filter and gain...")

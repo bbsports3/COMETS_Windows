@@ -269,6 +269,8 @@ class TrackingPage(QWidget):
         self._tracking_result = None
         self._target_selected = False
         self._removing_target = False
+        self._selection_magnification_pending = False
+        self._selection_previous_view = None
         self.auto_center = AutoCenterService(telescope)
         # Keep stationary centering as the acquisition and fallback controller.
         # Enable the gated moving-target follow experiment after the latest flow optimizations.
@@ -739,6 +741,7 @@ class TrackingPage(QWidget):
             )
 
     def stop_camera(self):
+        self._cancel_selection_magnification()
         if self.recording.is_busy:
             self.recording.stop()
         self._auto_search_paused = False
@@ -782,6 +785,7 @@ class TrackingPage(QWidget):
         self._refresh_recording_controls()
 
         if message == "Camera stopped":
+            self._cancel_selection_magnification()
             self._auto_search_paused = False
             self.auto_center.disable()
             self._refresh_auto_button()
@@ -1012,6 +1016,7 @@ class TrackingPage(QWidget):
             )
 
     def _on_select_remove_target(self):
+        self._cancel_selection_magnification()
         if not self._target_selected:
             self._select_target_prompt()
             return
@@ -1038,6 +1043,7 @@ class TrackingPage(QWidget):
         zoom = int(zoom)
         if zoom not in (1, 2, 4):
             return
+        self._cancel_selection_magnification()
         self._wide_zoom = zoom
         for factor, button in self._zoom_buttons.items():
             button.setChecked(factor == zoom)
@@ -1252,12 +1258,43 @@ class TrackingPage(QWidget):
             return
 
         frame_x, frame_y = source_position
+        if self.settings.target_selection_magnification_enabled:
+            if not self._selection_magnification_pending:
+                self._selection_previous_view = (
+                    self._wide_zoom, self._wide_pan_x, self._wide_pan_y
+                )
+                self._selection_magnification_pending = True
+                self._wide_zoom = 4
+                self._wide_pan_x = frame_x
+                self._wide_pan_y = frame_y
+                for factor, button in self._zoom_buttons.items():
+                    button.setChecked(factor == 4)
+                self._update_wide_display(self._tracking_result)
+                self.tracking_status.setText(
+                    "Magnified 4×. Tap the target to confirm selection."
+                )
+                return
+            self._cancel_selection_magnification()
         self.tracking_status.setText("Selecting target...")
         self.select_target_requested.emit(frame_x, frame_y)
 
+    def _cancel_selection_magnification(self):
+        if not self._selection_magnification_pending:
+            return
+        previous = self._selection_previous_view
+        self._selection_magnification_pending = False
+        self._selection_previous_view = None
+        if previous is not None:
+            self._wide_zoom, self._wide_pan_x, self._wide_pan_y = previous
+        for factor, button in self._zoom_buttons.items():
+            button.setChecked(factor == self._wide_zoom)
+        self._update_wide_display(self._tracking_result)
+
     def _select_target_prompt(self):
         self.tracking_status.setText(
-            "Click directly on the target in the wide-camera image."
+            "Tap near the target to magnify the area, then tap the target to select."
+            if self.settings.target_selection_magnification_enabled
+            else "Click directly on the target in the wide-camera image."
         )
 
     def resizeEvent(self, event):

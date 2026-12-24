@@ -14,6 +14,7 @@ class AppSettings:
     camera_configured: bool = False
     tele_boresight_offset_x: int = 45
     tele_boresight_offset_y: int = 0
+    target_selection_magnification_enabled: bool = False
 
 def load_settings(path: Path = SETTINGS_FILE) -> AppSettings:
     if not path.exists():
