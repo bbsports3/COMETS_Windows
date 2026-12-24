@@ -52,13 +52,19 @@ class CameraCommandTests(unittest.TestCase):
         self.mock_send.assert_not_called()
 
     def test_gain_range_is_validated(self):
-        self.assertTrue(self.service.set_camera_gain(80))
+        self.assertTrue(self.service.set_camera_gain(110))
         self.mock_send.assert_called_with({
             "action": "camera_set_gain",
-            "value": 80,
+            "value": 110,
         })
         self.mock_send.reset_mock()
-        self.assertFalse(self.service.set_camera_gain(101))
+        self.assertTrue(self.service.set_camera_gain(240))
+        self.mock_send.assert_called_with({
+            "action": "camera_set_gain",
+            "value": 240,
+        })
+        self.mock_send.reset_mock()
+        self.assertFalse(self.service.set_camera_gain(241))
         self.mock_send.assert_not_called()
 
 
