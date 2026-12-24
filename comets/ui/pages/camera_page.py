@@ -201,6 +201,33 @@ class CameraPage(QWidget):
         tracking_layout.addWidget(tracking_hint)
         layout.addWidget(tracking_group)
 
+        # Mosaic capture preferences are independent of the camera Apply button.
+        mosaic_group = QGroupBox("MOSAIC SETTINGS")
+        mosaic_group.setStyleSheet(
+            "QGroupBox { font-size: 15px; font-weight: 700; }"
+        )
+        mosaic_layout = QVBoxLayout(mosaic_group)
+        self.mosaic_per_tile_autofocus_check = QCheckBox(
+            "Autofocus before each Mosaic tile"
+        )
+        self.mosaic_per_tile_autofocus_check.setMinimumHeight(42)
+        self.mosaic_per_tile_autofocus_check.setChecked(
+            bool(self.settings.mosaic_per_tile_autofocus_enabled)
+        )
+        self.mosaic_per_tile_autofocus_check.toggled.connect(
+            self._save_mosaic_preference
+        )
+        mosaic_layout.addWidget(self.mosaic_per_tile_autofocus_check)
+        mosaic_hint = QLabel(
+            "When enabled, COMETS runs autofocus after each tile is aligned "
+            "and before its photo is captured. This can add significant time "
+            "to each tile."
+        )
+        mosaic_hint.setWordWrap(True)
+        mosaic_hint.setObjectName("Subtitle")
+        mosaic_layout.addWidget(mosaic_hint)
+        layout.addWidget(mosaic_group)
+
         self.apply_button = QPushButton("APPLY & REMEMBER SETTINGS")
         self.apply_button.setObjectName("ActionButton")
         self.apply_button.setMinimumHeight(56)
