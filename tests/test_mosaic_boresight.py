@@ -38,6 +38,7 @@ class MosaicBoresightTests(unittest.TestCase):
                 Path(folder) / "tile_01.jpg",
                 0,
                 focus_position=307,
+                focus_action="initial_full_autofocus",
             )
 
             manifest = json.loads(
@@ -46,6 +47,7 @@ class MosaicBoresightTests(unittest.TestCase):
                 )
             )
         self.assertEqual(manifest["tiles"][0]["focus_position"], 307)
+        self.assertEqual(manifest["tiles"][0]["focus_action"], "initial_full_autofocus")
 
 
 if __name__ == "__main__":
