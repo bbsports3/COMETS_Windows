@@ -42,6 +42,7 @@ class AutofocusService(QObject):
     NEAR = 1
     FAR = 0
     STEPS_PER_SAMPLE = 4
+    FINE_SCAN_STEPS = 12
     MAX_STEPS_PER_DIRECTION = 80
     MAX_TOTAL_STEPS = 160
     FRAME_SETTLE_COUNT = 2
@@ -58,7 +59,6 @@ class AutofocusService(QObject):
         self._running = False
         self._phase = "idle"
         self._direction = self.NEAR
-        self._reversed = False
         self._position = None
         self._best_position = None
         self._best_score = 0.0
@@ -70,6 +70,9 @@ class AutofocusService(QObject):
         self._latest_image = None
         self._position_before_step = None
         self._returning = False
+        self._fine_scanning = False
+        self._fine_steps_remaining = 0
+        self._near_position_delta = None
 
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -102,7 +105,6 @@ class AutofocusService(QObject):
         self.running_changed.emit(True)
         self._phase = "baseline"
         self._direction = self.NEAR
-        self._reversed = False
         self._position = position
         self._best_position = position
         self._best_score = 0.0
@@ -110,6 +112,9 @@ class AutofocusService(QObject):
         self._steps_total = 0
         self._steps_this_direction = 0
         self._returning = False
+        self._fine_scanning = False
+        self._fine_steps_remaining = 0
+        self._near_position_delta = None
         self._frames_remaining = self.FRAME_SETTLE_COUNT
         self.status_changed.emit("Measuring starting focus…")
         return True
@@ -138,14 +143,29 @@ class AutofocusService(QObject):
         if self._phase != "step_wait" or position == self._position_before_step:
             return
 
+        previous_position = self._position_before_step
         self._timer.stop()
         self._position = position
         self._steps_total += 1
+
+        if self._position_before_step is not None and self._last_command_direction == self.NEAR:
+            delta = position - previous_position
+            if delta:
+                self._near_position_delta = delta
+
         if self._returning:
             if self._position == self._best_position:
                 self._finish_success()
             else:
                 self._pace_timer.start(self.STEP_INTERVAL_MS)
+            return
+
+        if self._fine_scanning:
+            self._phase = "settling"
+            self._frames_remaining = self.FRAME_SETTLE_COUNT
+            self.status_changed.emit(
+                f"Fine focus check at position {self._position:,}…"
+            )
             return
 
         self._steps_this_direction += 1
@@ -173,6 +193,17 @@ class AutofocusService(QObject):
             self._begin_batch()
             return
 
+        if self._fine_scanning:
+            if score > self._best_score:
+                self._best_score = score
+                self._best_position = self._position
+            self._fine_steps_remaining -= 1
+            if self._fine_steps_remaining <= 0:
+                self._begin_return_to_best()
+            else:
+                self._pace_timer.start(self.STEP_INTERVAL_MS)
+            return
+
         if score > self._best_score * (1.0 + self.SHARPNESS_IMPROVEMENT):
             self._best_score = score
             self._best_position = self._position
@@ -182,24 +213,17 @@ class AutofocusService(QObject):
         else:
             self._declines = 0
 
+        # Two consecutive coarse-sample declines bracket the peak. Sweep back
+        # through that region one position at a time to avoid missing the peak.
         if self._declines >= 2:
-            if not self._reversed:
-                self._reversed = True
-                self._direction = self.FAR
-                self._steps_this_direction = 0
-                self._declines = 0
-                self.status_changed.emit("Reversing direction to refine best focus…")
-                self._begin_batch()
-            else:
-                self._begin_return_to_best()
+            self._begin_fine_scan()
             return
 
         if (
             self._steps_total >= self.MAX_TOTAL_STEPS
             or self._steps_this_direction >= self.MAX_STEPS_PER_DIRECTION
         ):
-            if not self._reversed:
-                self._reversed = True
+            if self._direction == self.NEAR:
                 self._direction = self.FAR
                 self._steps_this_direction = 0
                 self._declines = 0
@@ -218,13 +242,26 @@ class AutofocusService(QObject):
             self.MAX_TOTAL_STEPS - self._steps_total,
         )
         if remaining <= 0:
-            self._begin_return_to_best()
+            if self._direction == self.NEAR:
+                self._direction = self.FAR
+                self._steps_this_direction = 0
+                self._declines = 0
+                self._begin_batch()
+            else:
+                self._begin_return_to_best()
             return
         self._batch_remaining = remaining
         self.status_changed.emit(
             f"Autofocusing: {'NEAR' if self._direction == self.NEAR else 'FAR'} "
-            f"search · position {self._position:,}"
+            f"coarse search · position {self._position:,}"
         )
+        self._send_next_step()
+
+    def _begin_fine_scan(self) -> None:
+        self._fine_scanning = True
+        self._fine_steps_remaining = self.FINE_SCAN_STEPS
+        self._direction = self.FAR if self._direction == self.NEAR else self.NEAR
+        self.status_changed.emit("Coarse focus peak found; checking individual focus positions…")
         self._send_next_step()
 
     def _send_next_step(self) -> None:
@@ -234,11 +271,18 @@ class AutofocusService(QObject):
             if self._position == self._best_position:
                 self._finish_success()
                 return
-            direction = self.FAR if self._position > self._best_position else self.NEAR
+            if self._near_position_delta is None:
+                self._finish(
+                    "Autofocus stopped: could not determine the focus-position direction."
+                )
+                return
+            toward_target = (self._best_position - self._position) * self._near_position_delta
+            direction = self.NEAR if toward_target > 0 else self.FAR
         else:
             direction = self._direction
 
         self._position_before_step = self._position
+        self._last_command_direction = direction
         if not self.telescope.camera_focus_step(direction):
             self._finish("Autofocus stopped: could not send a single focus step.")
             return
@@ -275,6 +319,7 @@ class AutofocusService(QObject):
         self._running = False
         self._phase = "idle"
         self._returning = False
+        self._fine_scanning = False
         self.running_changed.emit(False)
         self.status_changed.emit(message)
         self.finished.emit(message)
