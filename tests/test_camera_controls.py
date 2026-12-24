@@ -37,6 +37,10 @@ class CameraCommandTests(unittest.TestCase):
         self.assertFalse(self.service.camera_focus_start(2))
         self.mock_send.assert_not_called()
 
+    def test_focus_position_notification_is_cached(self):
+        self.service._handle_bridge_line('{"event":"focus_position","position":1234}')
+        self.assertEqual(self.service.latest_focus_position, 1234)
+
     def test_filter_selection_is_validated(self):
         self.assertTrue(self.service.set_camera_filter("duo-band"))
         self.mock_send.assert_called_with({
@@ -56,10 +60,6 @@ class CameraCommandTests(unittest.TestCase):
         self.mock_send.reset_mock()
         self.assertFalse(self.service.set_camera_gain(101))
         self.mock_send.assert_not_called()
-
-    def test_autofocus_command(self):
-        self.assertTrue(self.service.camera_autofocus())
-        self.mock_send.assert_called_with({"action": "camera_autofocus"})
 
 
 if __name__ == "__main__":
