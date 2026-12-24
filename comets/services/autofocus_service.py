@@ -213,10 +213,18 @@ class AutofocusService(QObject):
         else:
             self._declines = 0
 
-        # Two consecutive coarse-sample declines bracket the peak. Sweep back
-        # through that region one position at a time to avoid missing the peak.
+        # Search NEAR first, then make a bounded coarse pass in FAR before
+        # refining. This avoids assuming the target must be closer than the
+        # starting focus position.
         if self._declines >= 2:
-            self._begin_fine_scan()
+            if self._direction == self.NEAR:
+                self._direction = self.FAR
+                self._steps_this_direction = 0
+                self._declines = 0
+                self.status_changed.emit("NEAR peak bracketed; checking the FAR range…")
+                self._begin_batch()
+            else:
+                self._begin_fine_scan()
             return
 
         if (
