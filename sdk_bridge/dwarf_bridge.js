@@ -245,11 +245,6 @@ async function handleCommand(command) {
         await queueCameraOperation("manual_focus_stop", async () => {
             await dwarf.focus.stopManualContinuous();
         });
-    } else if (command.action === "camera_autofocus") {
-        await queueCameraOperation("autofocus", async () => {
-            await ensureTeleCameraReady();
-            await dwarf.focus.autoFocus();
-        });
     } else if (command.action === "camera_set_filter") {
         const value = FILTER_VALUES[command.filter];
         if (value === undefined) {
