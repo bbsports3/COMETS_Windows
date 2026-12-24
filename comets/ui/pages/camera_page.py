@@ -122,7 +122,7 @@ class CameraPage(QWidget):
         setup_layout.addWidget(QLabel("Gain (0–240)"), 1, 0)
         self.gain_spin = QSpinBox()
         self.gain_spin.setRange(0, 240)
-        self.gain_spin.setValue(max(0, min(100, int(self.settings.camera_gain))))
+        self.gain_spin.setValue(max(0, min(240, int(self.settings.camera_gain))))
         self.gain_spin.setSuffix("")
         setup_layout.addWidget(self.gain_spin, 1, 1)
 
