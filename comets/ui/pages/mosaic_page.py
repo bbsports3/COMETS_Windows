@@ -9,8 +9,6 @@ from comets.services.mosaic_service import (
     V_FOV,
     TELE_H_FOV,
     TELE_V_FOV,
-    TELE_BORESIGHT_OFFSET_X,
-    TELE_BORESIGHT_OFFSET_Y,
 )
 
 from PySide6.QtCore import Qt, QRectF, Signal, QEvent, QThread
@@ -699,10 +697,10 @@ class MosaicPage(QWidget):
         tele_height = frame_height * TELE_V_FOV / V_FOV
 
         tele_center_x = (
-            frame_width / 2 + TELE_BORESIGHT_OFFSET_X
+            frame_width / 2 + self.mosaic.settings.tele_boresight_offset_x
         )
         tele_center_y = (
-            frame_height / 2 + TELE_BORESIGHT_OFFSET_Y
+            frame_height / 2 + self.mosaic.settings.tele_boresight_offset_y
         )
 
         fov_rect = (
