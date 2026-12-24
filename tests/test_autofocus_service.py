@@ -85,6 +85,7 @@ class AutofocusSearchTests(unittest.TestCase):
         self.assertEqual(service._near_position_delta, 1)
         service._returning = True
         service._best_position = 100
+        service._return_target = 100
         service._phase = "returning"
         service._send_next_step()
         self.assertEqual(self.telescope.commands[-1], service.FAR)
@@ -179,6 +180,7 @@ class AutofocusSearchTests(unittest.TestCase):
         service._returning = True
         service._position = 500
         service._best_position = 100
+        service._return_target = 100
         service._near_position_delta = 1
         service._return_steps = service.MAX_RETURN_STEPS
 
