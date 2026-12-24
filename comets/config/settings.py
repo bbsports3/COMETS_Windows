@@ -10,7 +10,7 @@ class AppSettings:
     hotspot_dwarf_ip: str = "192.168.88.1"
     active_network: str = "auto"
     camera_filter: str = "astro"
-    camera_gain: int = 80
+    camera_gain: int = 110
     camera_configured: bool = False
 
 def load_settings(path: Path = SETTINGS_FILE) -> AppSettings:
