@@ -11,12 +11,16 @@ class SettingsTests(unittest.TestCase):
                 camera_filter="duo-band",
                 camera_gain=63,
                 camera_configured=True,
+                tele_boresight_offset_x=62,
+                tele_boresight_offset_y=-13,
             )
             save_settings(settings, path)
             loaded = load_settings(path)
             self.assertEqual(loaded.camera_filter, "duo-band")
             self.assertEqual(loaded.camera_gain, 63)
             self.assertTrue(loaded.camera_configured)
+            self.assertEqual(loaded.tele_boresight_offset_x, 62)
+            self.assertEqual(loaded.tele_boresight_offset_y, -13)
 
     def test_save_and_load(self):
         with tempfile.TemporaryDirectory() as folder:
