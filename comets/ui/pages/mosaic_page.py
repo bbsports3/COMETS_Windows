@@ -599,6 +599,7 @@ class MosaicPage(QWidget):
         self.mosaic.record_captured_tile(
             path,
             self.next_tile_index,
+            focus_position=self.telescope.latest_focus_position,
         )
 
         self.next_tile_index += 1
