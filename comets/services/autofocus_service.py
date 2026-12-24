@@ -7,30 +7,45 @@ from PySide6.QtGui import QImage
 
 
 def focus_sharpness(image: QImage) -> float:
-    """Return a contrast-based sharpness score for the central telephoto image."""
+    """Measure scene-wide detail while reducing domination by one foreground object."""
     if image is None or image.isNull():
         return 0.0
 
     gray = image.convertToFormat(QImage.Format.Format_Grayscale8)
     width = gray.width()
     height = gray.height()
-    if width < 32 or height < 32:
+    if width < 48 or height < 48:
         return 0.0
 
     stride = gray.bytesPerLine()
     pixels = np.frombuffer(bytes(gray.constBits()), dtype=np.uint8)
     pixels = pixels.reshape(height, stride)[:, :width]
 
-    # Ignore the outer image edge, where overlays, vignetting, and stream
-    # artifacts are most likely to distort the focus measurement.
-    x0, x1 = int(width * 0.20), int(width * 0.80)
-    y0, y1 = int(height * 0.20), int(height * 0.80)
+    # Ignore edge artifacts, then score a 3x3 grid independently. Taking the
+    # median makes one very sharp foreground object less influential than
+    # detail distributed across the broader scene (for example, the background).
+    x0, x1 = int(width * 0.15), int(width * 0.85)
+    y0, y1 = int(height * 0.15), int(height * 0.85)
     roi = pixels[y0:y1, x0:x1]
     if roi.size == 0:
         return 0.0
 
-    return float(cv2.Laplacian(roi, cv2.CV_64F).var())
+    region_scores = []
+    for row in range(3):
+        for column in range(3):
+            xa = int(column * roi.shape[1] / 3)
+            xb = int((column + 1) * roi.shape[1] / 3)
+            ya = int(row * roi.shape[0] / 3)
+            yb = int((row + 1) * roi.shape[0] / 3)
+            region = roi[ya:yb, xa:xb]
+            if region.shape[0] >= 8 and region.shape[1] >= 8:
+                region_scores.append(
+                    float(cv2.Laplacian(region, cv2.CV_64F).var())
+                )
 
+    if not region_scores:
+        return 0.0
+    return float(np.median(region_scores))
 
 class AutofocusService(QObject):
     """Bounded, cancellable contrast autofocus using discrete focus steps."""
