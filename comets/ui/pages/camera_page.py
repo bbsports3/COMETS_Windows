@@ -126,12 +126,31 @@ class CameraPage(QWidget):
         self.gain_spin.setSuffix("")
         setup_layout.addWidget(self.gain_spin, 1, 1)
 
+        setup_layout.addWidget(QLabel("Telephoto boresight X (px)"), 2, 0)
+        self.boresight_x_spin = QSpinBox()
+        self.boresight_x_spin.setRange(-1000, 1000)
+        self.boresight_x_spin.setValue(max(-1000, min(1000, int(self.settings.tele_boresight_offset_x))))
+        setup_layout.addWidget(self.boresight_x_spin, 2, 1)
+
+        setup_layout.addWidget(QLabel("Telephoto boresight Y (px)"), 3, 0)
+        self.boresight_y_spin = QSpinBox()
+        self.boresight_y_spin.setRange(-1000, 1000)
+        self.boresight_y_spin.setValue(max(-1000, min(1000, int(self.settings.tele_boresight_offset_y))))
+        setup_layout.addWidget(self.boresight_y_spin, 3, 1)
+
+        boresight_hint = QLabel(
+            "Offsets are measured from the wide-image center. Positive X is right; positive Y is down."
+        )
+        boresight_hint.setWordWrap(True)
+        boresight_hint.setObjectName("Subtitle")
+        setup_layout.addWidget(boresight_hint, 4, 0, 1, 2)
+
         self.apply_button = QPushButton("APPLY & REMEMBER CAMERA SETUP")
         self.apply_button.setObjectName("ActionButton")
         self.apply_button.setMinimumHeight(56)
         self.apply_button.setEnabled(False)
         self.apply_button.clicked.connect(self._apply_and_remember)
-        setup_layout.addWidget(self.apply_button, 2, 0, 1, 2)
+        setup_layout.addWidget(self.apply_button, 5, 0, 1, 2)
         layout.addWidget(setup_group)
 
         self.operation_status = QLabel(
@@ -250,9 +269,11 @@ class CameraPage(QWidget):
             return
         self.settings.camera_filter = self.filter_combo.currentData()
         self.settings.camera_gain = self.gain_spin.value()
+        self.settings.tele_boresight_offset_x = self.boresight_x_spin.value()
+        self.settings.tele_boresight_offset_y = self.boresight_y_spin.value()
         self.settings.camera_configured = True
         save_settings(self.settings)
-        self.operation_status.setText("Applying filter and gain...")
+        self.operation_status.setText("Saving boresight and applying filter and gain...")
         filter_sent = self.telescope.set_camera_filter(self.settings.camera_filter)
         gain_sent = self.telescope.set_camera_gain(self.settings.camera_gain)
         if not filter_sent or not gain_sent:
