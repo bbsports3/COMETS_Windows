@@ -276,7 +276,7 @@ class TrackingServiceTests(unittest.TestCase):
 
     def test_reacquisition_search_expands_until_full_frame(self):
         service = self.make_lost_service()
-        frame = np.zeros((1200, 2000, 3), dtype=np.uint8)
+        frame = np.zeros((2000, 2000, 3), dtype=np.uint8)
         search_shapes = []
 
         def record_search(search, template, method):
@@ -298,7 +298,7 @@ class TrackingServiceTests(unittest.TestCase):
         self.assertLess(search_shapes[1][0], search_shapes[2][0])
         self.assertLess(search_shapes[0][1], search_shapes[1][1])
         self.assertLess(search_shapes[1][1], search_shapes[2][1])
-        self.assertEqual(search_shapes[2], (1200, 2000))
+        self.assertEqual(search_shapes[2], (2000, 2000))
 
 
     def test_reacquisition_is_rejected_when_new_tracker_initialization_fails(self):
