@@ -264,11 +264,11 @@ async function handleCommand(command) {
         });
     } else if (command.action === "camera_set_gain") {
         const value = Number(command.value);
-        if (!Number.isInteger(value) || value < 0 || value > 100) {
+        if (!Number.isInteger(value) || value < 0 || value > 240) {
             report("camera_command_result", {
                 action: "gain",
                 success: false,
-                message: "Gain must be an integer from 0 to 100."
+                message: "Gain must be an integer from 0 to 240."
             });
             return;
         }
