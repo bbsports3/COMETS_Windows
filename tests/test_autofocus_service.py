@@ -73,6 +73,24 @@ class AutofocusSearchTests(unittest.TestCase):
     def tearDown(self):
         self.service.cancel()
 
+    def test_start_initializes_missing_focus_position_with_one_near_step(self):
+        service = self.service
+        self.telescope.position = None
+
+        self.assertTrue(service.start())
+        self.assertEqual(service._phase, "initializing")
+        self.assertEqual(self.telescope.commands, [service.NEAR])
+
+        service._on_focus_position(226)
+
+        self.assertEqual(service._phase, "baseline")
+        self.assertEqual(service._position, 226)
+        self.assertEqual(service._start_position, 226)
+        self.assertEqual(service._best_position, 226)
+
+    def test_coarse_sampling_uses_eight_focus_steps_per_measurement(self):
+        self.assertEqual(self.service.STEPS_PER_SAMPLE, 8)
+
     def test_near_position_direction_is_inferred_and_used_for_return(self):
         service = self.service
         service._phase = "step_wait"
