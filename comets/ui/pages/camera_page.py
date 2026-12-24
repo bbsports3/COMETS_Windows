@@ -188,6 +188,9 @@ class CameraPage(QWidget):
         self.target_selection_magnification_check.setChecked(
             bool(self.settings.target_selection_magnification_enabled)
         )
+        self.target_selection_magnification_check.toggled.connect(
+            self._save_tracking_preference
+        )
         tracking_layout.addWidget(self.target_selection_magnification_check)
         tracking_hint = QLabel(
             "When enabled, the first tap magnifies the selected area to 4×; "
@@ -315,6 +318,16 @@ class CameraPage(QWidget):
         if not self._connected():
             return
         self.autofocus.start()
+
+    def _save_tracking_preference(self, enabled: bool):
+        self.settings.target_selection_magnification_enabled = bool(enabled)
+        save_settings(self.settings)
+        if hasattr(self, "operation_status"):
+            self.operation_status.setText(
+                "Target-selection magnification enabled."
+                if enabled
+                else "Target-selection magnification disabled."
+            )
 
     def _apply_and_remember(self):
         if not self._connected():
