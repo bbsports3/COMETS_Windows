@@ -75,7 +75,7 @@ class CameraPage(QWidget):
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.preview.setMinimumHeight(240)
         self.preview.setMaximumHeight(360)
-        self.preview.setMinimumWidth(420)
+        self.preview.setMinimumWidth(0)
         self.preview.setObjectName("VideoPlaceholder")
         self.preview.setScaledContents(False)
         preview_layout.addWidget(self.preview)
@@ -170,7 +170,7 @@ class CameraPage(QWidget):
         layout.addWidget(self.apply_button)
 
         self.operation_status = QLabel(
-            "Choose your filter and gain, then apply the setup."
+            "Adjust camera parameters or calibration, then apply and remember settings."
         )
         self.operation_status.setWordWrap(True)
         layout.addWidget(self.operation_status)
