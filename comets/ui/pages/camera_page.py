@@ -376,6 +376,9 @@ class CameraPage(QWidget):
         self.settings.target_selection_magnification_enabled = (
             self.target_selection_magnification_check.isChecked()
         )
+        self.settings.mosaic_per_tile_autofocus_enabled = (
+            self.mosaic_per_tile_autofocus_check.isChecked()
+        )
         self.settings.camera_configured = True
         save_settings(self.settings)
         self.operation_status.setText("Saving boresight and applying filter and gain...")
