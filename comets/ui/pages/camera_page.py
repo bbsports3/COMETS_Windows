@@ -356,6 +356,16 @@ class CameraPage(QWidget):
                 else "Target-selection magnification disabled."
             )
 
+    def _save_mosaic_preference(self, enabled: bool):
+        self.settings.mosaic_per_tile_autofocus_enabled = bool(enabled)
+        save_settings(self.settings)
+        if hasattr(self, "operation_status"):
+            self.operation_status.setText(
+                "Per-tile Mosaic autofocus enabled."
+                if enabled
+                else "Per-tile Mosaic autofocus disabled."
+            )
+
     def _apply_and_remember(self):
         if not self._connected():
             return
