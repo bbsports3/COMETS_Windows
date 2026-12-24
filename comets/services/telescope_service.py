@@ -93,6 +93,7 @@ class TelescopeService(QObject):
             return False
 
         self._host = host
+        self._latest_focus_position = None
         self._stopping = False
         self._stdout_buffer = ""
         self._motor_direction = None
@@ -223,11 +224,6 @@ class TelescopeService(QObject):
         if not self.is_connected():
             return False
         return self._send_command({"action": "camera_focus_stop"})
-
-    def camera_autofocus(self) -> bool:
-        if not self.is_connected():
-            return False
-        return self._send_command({"action": "camera_autofocus"})
 
     def set_camera_filter(self, camera_filter: str) -> bool:
         if camera_filter not in ("astro", "duo-band") or not self.is_connected():
