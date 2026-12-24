@@ -347,6 +347,7 @@ class MosaicPage(QWidget):
         self.focus_check = FocusCheckService(telescope, camera, self)
         self._tile_autofocus_active = False
         self._next_tile_autofocus_warning = ""
+        self._next_tile_focus_action = "not_recorded"
 
         layout = QVBoxLayout(self)
 
@@ -496,15 +497,22 @@ class MosaicPage(QWidget):
             return
         tile_number = self.next_tile_index + 1
         if needs_refocus:
+            self._next_tile_focus_action = "quick_check_triggered_full_autofocus"
             self.status.setText(
                 f"Tile {tile_number:02d}: focus changed. Running full autofocus..."
             )
             if self.autofocus.start():
                 return
+            self._next_tile_focus_action = "quick_check_refocus_unavailable"
             self._next_tile_autofocus_warning = (
                 "Full autofocus unavailable; using current focus. "
             )
         else:
+            self._next_tile_focus_action = (
+                "quick_check_inconclusive"
+                if "Not enough image detail" in message
+                else "quick_check_kept_focus"
+            )
             self.status.setText(f"Tile {tile_number:02d}: {message}")
         self._tile_autofocus_active = False
         self.request_tile_photo()
@@ -528,6 +536,7 @@ class MosaicPage(QWidget):
                 f"Tile {tile_number:02d} autofocus complete. Capturing photo..."
             )
         else:
+            self._next_tile_focus_action = "autofocus_incomplete"
             self._next_tile_autofocus_warning = (
                 "Autofocus did not complete; using current focus. "
             )
@@ -538,6 +547,7 @@ class MosaicPage(QWidget):
             return
 
         if not self.mosaic.settings.mosaic_per_tile_autofocus_enabled:
+            self._next_tile_focus_action = "disabled"
             self.request_tile_photo()
             return
 
@@ -548,12 +558,14 @@ class MosaicPage(QWidget):
         tile_number = self.next_tile_index + 1
 
         if self.next_tile_index == 0:
+            self._next_tile_focus_action = "initial_full_autofocus"
             self.status.setText(
                 f"Establishing initial focus for tile {tile_number:02d}..."
             )
             started = self.autofocus.start()
             unavailable_message = "Initial autofocus unavailable; using current focus. "
         else:
+            self._next_tile_focus_action = "quick_check_started"
             self.status.setText(
                 f"Checking focus before tile {tile_number:02d}..."
             )
@@ -562,6 +574,11 @@ class MosaicPage(QWidget):
 
         if not started:
             self._tile_autofocus_active = False
+            self._next_tile_focus_action = (
+                "initial_autofocus_unavailable"
+                if self.next_tile_index == 0
+                else "quick_check_unavailable"
+            )
             self._next_tile_autofocus_warning = unavailable_message
             self.request_tile_photo()
 
@@ -600,6 +617,7 @@ class MosaicPage(QWidget):
             path,
             self.next_tile_index,
             focus_position=self.telescope.latest_focus_position,
+            focus_action=self._next_tile_focus_action,
         )
 
         self.next_tile_index += 1
