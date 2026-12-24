@@ -275,6 +275,10 @@ async function handleCommand(command) {
         await queueCameraOperation("gain", async () => {
             await ensureTeleCameraReady();
             await dwarf.cameraTele.setGain(value);
+            // DWARF Mini can switch exposure to a fixed shutter value when
+            // gain changes. Restore automatic exposure immediately afterward.
+            // The SDK protocol uses mode 0 for Auto and mode 1 for Manual.
+            await dwarf.cameraTele.setExposureMode(0);
         });
     } else if (command.action === "shutdown") {
         await shutdown();
