@@ -1,0 +1,280 @@
+from __future__ import annotations
+
+import cv2
+import numpy as np
+from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtGui import QImage
+
+
+def focus_sharpness(image: QImage) -> float:
+    """Return a contrast-based sharpness score for the central telephoto image."""
+    if image is None or image.isNull():
+        return 0.0
+
+    gray = image.convertToFormat(QImage.Format.Format_Grayscale8)
+    width = gray.width()
+    height = gray.height()
+    if width < 32 or height < 32:
+        return 0.0
+
+    stride = gray.bytesPerLine()
+    pixels = np.frombuffer(bytes(gray.constBits()), dtype=np.uint8)
+    pixels = pixels.reshape(height, stride)[:, :width]
+
+    # Ignore the outer image edge, where overlays, vignetting, and stream
+    # artifacts are most likely to distort the focus measurement.
+    x0, x1 = int(width * 0.20), int(width * 0.80)
+    y0, y1 = int(height * 0.20), int(height * 0.80)
+    roi = pixels[y0:y1, x0:x1]
+    if roi.size == 0:
+        return 0.0
+
+    return float(cv2.Laplacian(roi, cv2.CV_64F).var())
+
+
+class AutofocusService(QObject):
+    """Bounded, cancellable contrast autofocus using discrete focus steps."""
+
+    status_changed = Signal(str)
+    running_changed = Signal(bool)
+    finished = Signal(str)
+
+    NEAR = 1
+    FAR = 0
+    STEPS_PER_SAMPLE = 4
+    MAX_STEPS_PER_DIRECTION = 80
+    MAX_TOTAL_STEPS = 160
+    FRAME_SETTLE_COUNT = 2
+    POSITION_TIMEOUT_MS = 3000
+    STEP_INTERVAL_MS = 100
+    SHARPNESS_IMPROVEMENT = 0.01
+    SHARPNESS_DECLINE = 0.015
+    MIN_SHARPNESS = 1.0
+
+    def __init__(self, telescope, camera, parent=None):
+        super().__init__(parent)
+        self.telescope = telescope
+        self.camera = camera
+        self._running = False
+        self._phase = "idle"
+        self._direction = self.NEAR
+        self._reversed = False
+        self._position = None
+        self._best_position = None
+        self._best_score = 0.0
+        self._declines = 0
+        self._steps_total = 0
+        self._steps_this_direction = 0
+        self._batch_remaining = 0
+        self._frames_remaining = 0
+        self._latest_image = None
+        self._position_before_step = None
+        self._returning = False
+
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._on_timeout)
+        self._pace_timer = QTimer(self)
+        self._pace_timer.setSingleShot(True)
+        self._pace_timer.timeout.connect(self._send_next_step)
+
+        self.camera.tele_frame_ready.connect(self._on_frame)
+        self.telescope.focus_position_changed.connect(self._on_focus_position)
+
+    @property
+    def is_running(self) -> bool:
+        return self._running
+
+    def start(self) -> bool:
+        if self._running or not self.telescope.is_connected():
+            return False
+        position = self.telescope.latest_focus_position
+        if position is None:
+            self.status_changed.emit(
+                "Waiting for the DWARF Mini to report its current focus position."
+            )
+            return False
+        if self._latest_image is None or self._latest_image.isNull():
+            self.status_changed.emit("Waiting for the live telephoto image.")
+            return False
+
+        self._running = True
+        self.running_changed.emit(True)
+        self._phase = "baseline"
+        self._direction = self.NEAR
+        self._reversed = False
+        self._position = position
+        self._best_position = position
+        self._best_score = 0.0
+        self._declines = 0
+        self._steps_total = 0
+        self._steps_this_direction = 0
+        self._returning = False
+        self._frames_remaining = self.FRAME_SETTLE_COUNT
+        self.status_changed.emit("Measuring starting focus…")
+        return True
+
+    def cancel(self) -> None:
+        if not self._running:
+            return
+        self._timer.stop()
+        self._pace_timer.stop()
+        self._finish("Autofocus cancelled. Focus remains at its current position.")
+
+    def _on_frame(self, image: QImage) -> None:
+        if image.isNull():
+            return
+        self._latest_image = image
+        if not self._running or self._phase not in ("baseline", "settling"):
+            return
+        self._frames_remaining -= 1
+        if self._frames_remaining <= 0:
+            self._timer.stop()
+            self._evaluate_image()
+
+    def _on_focus_position(self, position: int) -> None:
+        if not self._running:
+            return
+        if self._phase != "step_wait" or position == self._position_before_step:
+            return
+
+        self._timer.stop()
+        self._position = position
+        self._steps_total += 1
+        if self._returning:
+            if self._position == self._best_position:
+                self._finish_success()
+            else:
+                self._pace_timer.start(self.STEP_INTERVAL_MS)
+            return
+
+        self._steps_this_direction += 1
+        self._batch_remaining -= 1
+        if self._batch_remaining > 0:
+            self._pace_timer.start(self.STEP_INTERVAL_MS)
+        else:
+            self._phase = "settling"
+            self._frames_remaining = self.FRAME_SETTLE_COUNT
+            self.status_changed.emit(
+                f"Checking focus at position {self._position:,}…"
+            )
+
+    def _evaluate_image(self) -> None:
+        score = focus_sharpness(self._latest_image)
+        if score < self.MIN_SHARPNESS:
+            self._finish(
+                "Autofocus stopped: the image has too little detail for a reliable focus measurement."
+            )
+            return
+
+        if self._phase == "baseline":
+            self._best_score = score
+            self._best_position = self._position
+            self._begin_batch()
+            return
+
+        if score > self._best_score * (1.0 + self.SHARPNESS_IMPROVEMENT):
+            self._best_score = score
+            self._best_position = self._position
+            self._declines = 0
+        elif score < self._best_score * (1.0 - self.SHARPNESS_DECLINE):
+            self._declines += 1
+        else:
+            self._declines = 0
+
+        if self._declines >= 2:
+            if not self._reversed:
+                self._reversed = True
+                self._direction = self.FAR
+                self._steps_this_direction = 0
+                self._declines = 0
+                self.status_changed.emit("Reversing direction to refine best focus…")
+                self._begin_batch()
+            else:
+                self._begin_return_to_best()
+            return
+
+        if (
+            self._steps_total >= self.MAX_TOTAL_STEPS
+            or self._steps_this_direction >= self.MAX_STEPS_PER_DIRECTION
+        ):
+            if not self._reversed:
+                self._reversed = True
+                self._direction = self.FAR
+                self._steps_this_direction = 0
+                self._declines = 0
+                self.status_changed.emit("Search limit reached; checking the other direction…")
+                self._begin_batch()
+            else:
+                self._begin_return_to_best()
+            return
+
+        self._begin_batch()
+
+    def _begin_batch(self) -> None:
+        remaining = min(
+            self.STEPS_PER_SAMPLE,
+            self.MAX_STEPS_PER_DIRECTION - self._steps_this_direction,
+            self.MAX_TOTAL_STEPS - self._steps_total,
+        )
+        if remaining <= 0:
+            self._begin_return_to_best()
+            return
+        self._batch_remaining = remaining
+        self.status_changed.emit(
+            f"Autofocusing: {'NEAR' if self._direction == self.NEAR else 'FAR'} "
+            f"search · position {self._position:,}"
+        )
+        self._send_next_step()
+
+    def _send_next_step(self) -> None:
+        if not self._running:
+            return
+        if self._returning:
+            if self._position == self._best_position:
+                self._finish_success()
+                return
+            direction = self.FAR if self._position > self._best_position else self.NEAR
+        else:
+            direction = self._direction
+
+        self._position_before_step = self._position
+        if not self.telescope.camera_focus_step(direction):
+            self._finish("Autofocus stopped: could not send a single focus step.")
+            return
+        self._phase = "step_wait"
+        self._timer.start(self.POSITION_TIMEOUT_MS)
+
+    def _begin_return_to_best(self) -> None:
+        self._returning = True
+        self._phase = "returning"
+        self.status_changed.emit(
+            f"Returning to best focus position {self._best_position:,}…"
+        )
+        if self._position == self._best_position:
+            self._finish_success()
+        else:
+            self._send_next_step()
+
+    def _on_timeout(self) -> None:
+        if self._running and self._phase == "step_wait":
+            self._finish(
+                "Autofocus stopped: the Mini did not report the focus-position change. "
+                "No further focus commands were sent."
+            )
+
+    def _finish_success(self) -> None:
+        self._finish(
+            f"Autofocus complete. Best focus position: {self._best_position:,} "
+            f"(sharpness {self._best_score:.1f})."
+        )
+
+    def _finish(self, message: str) -> None:
+        self._timer.stop()
+        self._pace_timer.stop()
+        self._running = False
+        self._phase = "idle"
+        self._returning = False
+        self.running_changed.emit(False)
+        self.status_changed.emit(message)
+        self.finished.emit(message)
