@@ -224,6 +224,13 @@ class FocusCheckService(QObject):
     def _on_timeout(self) -> None:
         if not self._running:
             return
+        if self._phase == "restore_wait":
+            self._finish(
+                False,
+                "Quick focus check stopped; could not confirm restoration "
+                "to the original focus position.",
+            )
+            return
         if self._position != self._start_position and self._near_step_delta:
             self._restore_to_start(
                 "Quick focus check timed out; restoring the original focus position."
