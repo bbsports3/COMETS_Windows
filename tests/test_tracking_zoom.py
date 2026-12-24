@@ -115,6 +115,7 @@ class SelectionMagnificationTests(unittest.TestCase):
         page = type("FakePage", (), {})()
         page._wide_image = self.FakeImage()
         page._wide_bgr = object()
+        page._tracking_result = None
         page.stop_button = self.FakeButtonState()
         page.view = self.FakeLabel()
         page.settings = type(
@@ -153,6 +154,7 @@ class SelectionMagnificationTests(unittest.TestCase):
         page = type("FakePage", (), {})()
         page._selection_magnification_pending = True
         page._selection_previous_view = (1, None, None)
+        page._tracking_result = None
         page._wide_zoom = 4
         page._wide_pan_x = 100
         page._wide_pan_y = 120
