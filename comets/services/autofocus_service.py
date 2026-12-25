@@ -194,10 +194,14 @@ class AutofocusService(QObject):
         self._position = position
         self._steps_total += 1
 
-        if self._position_before_step is not None and self._last_command_direction == self.NEAR:
+        if self._position_before_step is not None:
             delta = position - previous_position
             if delta:
-                self._near_position_delta = delta
+                # Store the position change produced by a NEAR step. If the
+                # first observed movement is FAR, invert it to infer NEAR.
+                self._near_position_delta = (
+                    delta if self._last_command_direction == self.NEAR else -delta
+                )
 
         if self._returning:
             if self._position == self._return_target:
@@ -393,6 +397,22 @@ class AutofocusService(QObject):
         if not self._running:
             return
         if self._phase == "step_wait":
+            # A NEAR step at position zero cannot move any farther. Treat this
+            # as the end of the NEAR sweep, return to the start, then search FAR.
+            if (
+                not self._returning
+                and not self._fine_scanning
+                and self._last_command_direction == self.NEAR
+                and self._position is not None
+                and self._position <= 0
+                and self._near_position_delta is not None
+            ):
+                self._timer.stop()
+                self.status_changed.emit(
+                    "NEAR focus limit reached; reversing direction…"
+                )
+                self._begin_return(self._start_position, "start")
+                return
             self._finish(
                 "Autofocus stopped: the Mini did not report the focus-position change. "
                 "No further focus commands were sent."
