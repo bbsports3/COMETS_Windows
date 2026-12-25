@@ -104,6 +104,16 @@ class AutofocusSearchTests(unittest.TestCase):
     def test_coarse_sampling_uses_eight_focus_steps_per_measurement(self):
         self.assertEqual(self.service.STEPS_PER_SAMPLE, 8)
 
+    def test_starting_at_near_limit_zero_begins_with_far_sweep(self):
+        service = self.service
+        service._running = False
+        self.telescope.position = 0
+
+        self.assertTrue(service.start())
+        self.assertEqual(service._direction, service.FAR)
+        self.assertEqual(service._position, 0)
+        self.assertEqual(self.telescope.commands, [])
+
     def test_near_position_direction_is_inferred_and_used_for_return(self):
         service = self.service
         service._phase = "step_wait"
