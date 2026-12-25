@@ -125,21 +125,6 @@ class CameraPage(QWidget):
         self.autofocus_button.clicked.connect(self._autofocus)
         focus_layout.addWidget(self.autofocus_button)
 
-        diagnostics_title = QLabel("AUTOFOCUS DIAGNOSTICS")
-        diagnostics_title.setObjectName("SectionTitle")
-        focus_layout.addWidget(diagnostics_title)
-        self.autofocus_log = QPlainTextEdit()
-        self.autofocus_log.setReadOnly(True)
-        self.autofocus_log.setPlaceholderText(
-            "Autofocus measurements will appear here and remain available after the run."
-        )
-        self.autofocus_log.setMaximumBlockCount(500)
-        self.autofocus_log.setMinimumHeight(110)
-        self.autofocus_log.setMaximumHeight(180)
-        focus_layout.addWidget(self.autofocus_log)
-        self.copy_autofocus_log_button = QPushButton("COPY AUTOFOCUS LOG")
-        self.copy_autofocus_log_button.clicked.connect(self._copy_autofocus_log)
-        focus_layout.addWidget(self.copy_autofocus_log_button)
         layout.addWidget(focus_group)
 
         # Camera parameters are operational settings sent to the DWARF Mini.
@@ -258,6 +243,23 @@ class CameraPage(QWidget):
         )
         self.operation_status.setWordWrap(True)
         layout.addWidget(self.operation_status)
+
+        # Keep diagnostics at the bottom; they are mainly for troubleshooting.
+        diagnostics_group = QGroupBox("AUTOFOCUS DIAGNOSTICS")
+        diagnostics_layout = QVBoxLayout(diagnostics_group)
+        self.autofocus_log = QPlainTextEdit()
+        self.autofocus_log.setReadOnly(True)
+        self.autofocus_log.setPlaceholderText(
+            "Autofocus measurements will appear here and remain available after the run."
+        )
+        self.autofocus_log.setMaximumBlockCount(500)
+        self.autofocus_log.setMinimumHeight(110)
+        self.autofocus_log.setMaximumHeight(180)
+        diagnostics_layout.addWidget(self.autofocus_log)
+        self.copy_autofocus_log_button = QPushButton("COPY AUTOFOCUS LOG")
+        self.copy_autofocus_log_button.clicked.connect(self._copy_autofocus_log)
+        diagnostics_layout.addWidget(self.copy_autofocus_log_button)
+        layout.addWidget(diagnostics_group)
 
         self.telescope.status_changed.connect(self._on_connection_status)
         self.telescope.camera_command_result.connect(self._on_camera_command_result)
