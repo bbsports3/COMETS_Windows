@@ -122,7 +122,10 @@ class AutofocusService(QObject):
         self._running = True
         self.running_changed.emit(True)
         self._phase = "baseline" if position is not None else "initializing"
-        self._direction = self.NEAR
+        # Focus position 0 is the Mini's NEAR travel limit. Starting a
+        # NEAR sweep there cannot produce a position update, so search FAR
+        # first instead of timing out before autofocus has actually moved.
+        self._direction = self.FAR if position is not None and position <= 0 else self.NEAR
         self._position = position
         self._start_position = position
         self._best_position = position
@@ -374,7 +377,12 @@ class AutofocusService(QObject):
             self.status_changed.emit("Starting FAR coarse sweep…")
             self._begin_batch()
         elif after == "fine":
-            self._begin_fine_scan()
+            # At the hard NEAR limit, the normal NEAR-then-FAR fine scan
+            # cannot run. Keep the best measured position instead.
+            if self._best_position is not None and self._best_position <= 0:
+                self._finish_success()
+            else:
+                self._begin_fine_scan()
         else:
             self._finish_success()
 
