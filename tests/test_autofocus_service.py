@@ -225,7 +225,7 @@ class AutofocusSearchTests(unittest.TestCase):
         service._start_score = 100.0
         service._best_score = 100.0
         service._best_position = 100
-        service._declines = 2
+        service._declines = service.STOP_AFTER_DECLINES - 1
 
         with patch("comets.services.autofocus_service.focus_sharpness", return_value=80.0):
             service._evaluate_image()
