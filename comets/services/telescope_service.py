@@ -45,6 +45,9 @@ class TelescopeService(QObject):
         self._stdout_buffer = ""
         self._motor_direction: str | None = None
         self._latest_focus_position: int | None = None
+        self._motion_revision = 0
+        self._autofocus_reference_position: int | None = None
+        self._autofocus_reference_revision: int | None = None
 
         self._project_root = Path(__file__).resolve().parents[2]
         self._bridge_script = (
@@ -94,6 +97,9 @@ class TelescopeService(QObject):
 
         self._host = host
         self._latest_focus_position = None
+        self._motion_revision = 0
+        self._autofocus_reference_position = None
+        self._autofocus_reference_revision = None
         self._stopping = False
         self._stdout_buffer = ""
         self._motor_direction = None
@@ -145,6 +151,23 @@ class TelescopeService(QObject):
     def latest_focus_position(self) -> int | None:
         return self._latest_focus_position
 
+    def record_autofocus_reference(self) -> None:
+        """Remember the successful focus and telescope-motion state."""
+        if self._latest_focus_position is None:
+            self._autofocus_reference_position = None
+            self._autofocus_reference_revision = None
+            return
+        self._autofocus_reference_position = self._latest_focus_position
+        self._autofocus_reference_revision = self._motion_revision
+
+    def has_unchanged_autofocus_reference(self) -> bool:
+        """True only if focus and pointing have not moved since full autofocus."""
+        return (
+            self._autofocus_reference_position is not None
+            and self._autofocus_reference_revision == self._motion_revision
+            and self._latest_focus_position == self._autofocus_reference_position
+        )
+
     def move(
         self,
         direction: str,
@@ -181,6 +204,7 @@ class TelescopeService(QObject):
             return False
 
         self._motor_direction = direction
+        self._motion_revision += 1
         return True
 
     def stop_motor(self) -> bool:
@@ -213,12 +237,18 @@ class TelescopeService(QObject):
     def camera_focus_start(self, direction: int) -> bool:
         if direction not in (0, 1) or not self.is_connected():
             return False
-        return self._send_command({"action": "camera_focus_start", "direction": direction})
+        sent = self._send_command({"action": "camera_focus_start", "direction": direction})
+        if sent:
+            self._motion_revision += 1
+        return sent
 
     def camera_focus_step(self, direction: int) -> bool:
         if direction not in (0, 1) or not self.is_connected():
             return False
-        return self._send_command({"action": "camera_focus_step", "direction": direction})
+        sent = self._send_command({"action": "camera_focus_step", "direction": direction})
+        if sent:
+            self._motion_revision += 1
+        return sent
 
     def camera_focus_stop(self) -> bool:
         if not self.is_connected():
