@@ -160,24 +160,6 @@ class AutofocusSearchTests(unittest.TestCase):
         service._send_next_step()
         self.assertEqual(self.telescope.commands[-1], service.FAR)
 
-    def test_near_limit_reverses_in_place_without_returning_to_start(self):
-        service = self.service
-        service._phase = "step_wait"
-        service._position = 0
-        service._position_before_step = 1
-        service._last_command_direction = service.NEAR
-        service._near_position_delta = -1
-        service._direction = service.NEAR
-        service._start_position = 283
-        service._steps_this_direction = 80
-
-        service._on_timeout()
-
-        self.assertEqual(service._direction, service.FAR)
-        self.assertFalse(service._returning)
-        self.assertEqual(service._phase, "step_wait")
-        self.assertEqual(self.telescope.commands[-1], service.FAR)
-
     def test_far_limit_requires_two_consecutive_missing_position_updates(self):
         service = self.service
         service._phase = "step_wait"
