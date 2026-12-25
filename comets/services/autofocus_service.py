@@ -56,7 +56,7 @@ class AutofocusService(QObject):
 
     NEAR = 1
     FAR = 0
-    STEPS_PER_SAMPLE = 8
+    STEPS_PER_SAMPLE = 20
     FINE_SCAN_STEPS = 12
     # Search the complete focus travel instead of limiting each direction
     # to an arbitrary number of commands. The total remains hard-bounded.
@@ -69,8 +69,8 @@ class AutofocusService(QObject):
     STEP_INTERVAL_MS = 100
     SHARPNESS_IMPROVEMENT = 0.01
     SHARPNESS_DECLINE = 0.015
-    STOP_AFTER_DECLINES = 5
-    PEAK_CONFIRMATION_SAMPLES = 12
+    STOP_AFTER_DECLINES = 3
+    PEAK_CONFIRMATION_SAMPLES = 4
     MIN_SHARPNESS = 0.05
 
     def __init__(self, telescope, camera, parent=None):
