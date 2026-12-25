@@ -125,7 +125,7 @@ class AutofocusSearchTests(unittest.TestCase):
 
         self.assertEqual(service._near_position_delta, -1)
 
-    def test_near_limit_timeout_reverses_and_returns_to_start(self):
+    def test_near_limit_timeout_reverses_without_returning_to_start(self):
         service = self.service
         service._phase = "step_wait"
         service._position = 0
@@ -138,9 +138,9 @@ class AutofocusSearchTests(unittest.TestCase):
 
         service._on_timeout()
 
-        self.assertTrue(service._returning)
-        self.assertEqual(service._return_target, 10)
-        self.assertEqual(service._after_return, "start")
+        self.assertFalse(service._returning)
+        self.assertEqual(service._direction, service.FAR)
+        self.assertEqual(service._phase, "step_wait")
         self.assertEqual(self.telescope.commands[-1], service.FAR)
 
     def test_near_position_direction_is_inferred_and_used_for_return(self):
@@ -187,6 +187,7 @@ class AutofocusSearchTests(unittest.TestCase):
         service._best_position = 275
         service._best_score = 100.0
         service._direction = service.FAR
+        service._near_position_delta = -1
 
         service._on_timeout()
 
