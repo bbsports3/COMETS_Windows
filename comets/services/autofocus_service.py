@@ -69,7 +69,7 @@ class AutofocusService(QObject):
     STEP_INTERVAL_MS = 100
     SHARPNESS_IMPROVEMENT = 0.01
     SHARPNESS_DECLINE = 0.015
-    STOP_AFTER_DECLINES = 3
+    STOP_AFTER_DECLINES = 5
     MIN_SHARPNESS = 0.05
 
     def __init__(self, telescope, camera, parent=None):
@@ -317,11 +317,10 @@ class AutofocusService(QObject):
                 self._begin_batch()
                 return
 
-            self.status_changed.emit(
-                "No sharper focus found beyond the starting region; keeping the best measured position…"
-            )
-            self._begin_return(self._best_position, "fine")
-            return
+            # On the FAR sweep, do not accept the starting position as a
+            # focus peak. The true focus may be well beyond it; continue until
+            # sharpness rises above baseline and a later peak is confirmed, or
+            # the documented timeout/safety limit ends the search.
 
         if self._steps_total >= self.MAX_TOTAL_STEPS:
             self.status_changed.emit(
