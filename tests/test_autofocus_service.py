@@ -196,6 +196,56 @@ class AutofocusSearchTests(unittest.TestCase):
         self.assertEqual(service._fine_prep_remaining, 3)
         self.assertTrue(service._fine_prep_active)
 
+    def test_coarse_search_stops_after_three_declines_from_a_confirmed_peak(self):
+        service = self.service
+        service._phase = "settling"
+        service._position = 120
+        service._position_before_step = 120
+        service._near_position_delta = -1
+        service._direction = service.NEAR
+        service._start_score = 100.0
+        service._best_score = 120.0
+        service._best_position = 90
+        service._declines = 2
+
+        with patch("comets.services.autofocus_service.focus_sharpness", return_value=100.0):
+            service._evaluate_image()
+
+        self.assertTrue(service._returning)
+        self.assertEqual(service._return_target, 90)
+        self.assertEqual(service._after_return, "fine")
+        self.assertEqual(self.telescope.commands[-1], service.NEAR)
+
+    def test_coarse_search_reverses_if_near_side_never_beats_baseline(self):
+        service = self.service
+        service._phase = "settling"
+        service._position = 76
+        service._near_position_delta = -1
+        service._direction = service.NEAR
+        service._start_score = 100.0
+        service._best_score = 100.0
+        service._best_position = 100
+        service._declines = 2
+
+        with patch("comets.services.autofocus_service.focus_sharpness", return_value=80.0):
+            service._evaluate_image()
+
+        self.assertFalse(service._returning)
+        self.assertEqual(service._direction, service.FAR)
+        self.assertEqual(self.telescope.commands[-1], service.FAR)
+
+    def test_successful_autofocus_records_shared_telescope_reference(self):
+        self.telescope.reference_recorded = False
+        self.telescope.record_autofocus_reference = lambda: setattr(
+            self.telescope, "reference_recorded", True
+        )
+        self.service._best_position = 100
+        self.service._best_score = 123.4
+
+        self.service._finish_success()
+
+        self.assertTrue(self.telescope.reference_recorded)
+
     def test_fine_scan_keeps_the_sharpest_position_and_finishes_there(self):
         service = self.service
         service._phase = "settling"
