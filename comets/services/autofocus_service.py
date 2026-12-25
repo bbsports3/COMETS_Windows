@@ -70,6 +70,7 @@ class AutofocusService(QObject):
     SHARPNESS_IMPROVEMENT = 0.01
     SHARPNESS_DECLINE = 0.015
     STOP_AFTER_DECLINES = 5
+    PEAK_CONFIRMATION_SAMPLES = 12
     MIN_SHARPNESS = 0.05
 
     def __init__(self, telescope, camera, parent=None):
@@ -84,6 +85,7 @@ class AutofocusService(QObject):
         self._best_score = 0.0
         self._start_score = 0.0
         self._declines = 0
+        self._peak_confirmation_remaining = None
         self._steps_total = 0
         self._steps_this_direction = 0
         self._batch_remaining = 0
@@ -137,6 +139,7 @@ class AutofocusService(QObject):
         self._best_score = 0.0
         self._start_score = 0.0
         self._declines = 0
+        self._peak_confirmation_remaining = None
         self._steps_total = 0
         self._steps_this_direction = 0
         self._returning = False
@@ -279,20 +282,61 @@ class AutofocusService(QObject):
                 self._pace_timer.start(self.STEP_INTERVAL_MS)
             return
 
-        # Keep the best score across the entire mechanical focus range.
-        # The contrast curve can contain noisy local peaks, so a short run of
-        # declining samples is not sufficient evidence that the global peak
-        # has been passed. The FAR endpoint or hard step budget ends the sweep.
-        if score > self._best_score:
+        # A few declining samples can be a noisy local peak. Confirm a
+        # provisional peak with a short, bounded FAR look-ahead rather than
+        # sweeping the entire mechanical range. If a better score appears,
+        # keep it and restart the confirmation window.
+        improved = score > self._best_score
+        if improved:
             self._best_score = score
             self._best_position = self._position
-        self._declines = 0
+            if self._peak_confirmation_remaining is not None:
+                self._peak_confirmation_remaining = self.PEAK_CONFIRMATION_SAMPLES
 
-        self.status_changed.emit(
-            f"Focus sample at {self._position:,}: sharpness {score:.1f}; "
-            f"best {self._best_score:.1f} at {self._best_position:,}; "
-            f"full-range search in progress."
-        )
+        if self._peak_confirmation_remaining is not None:
+            if not improved:
+                self._peak_confirmation_remaining -= 1
+            self.status_changed.emit(
+                f"Focus sample at {self._position:,}: sharpness {score:.1f}; "
+                f"best {self._best_score:.1f} at {self._best_position:,}; "
+                f"peak confirmation "
+                f"{self.PEAK_CONFIRMATION_SAMPLES - self._peak_confirmation_remaining}/"
+                f"{self.PEAK_CONFIRMATION_SAMPLES}."
+            )
+            if self._peak_confirmation_remaining <= 0:
+                self.status_changed.emit(
+                    f"Focus peak confirmed near {self._best_position:,}; "
+                    "returning for fine focus…"
+                )
+                self._begin_return(self._best_position, "fine")
+                return
+        else:
+            if score < self._best_score * (1.0 - self.SHARPNESS_DECLINE):
+                self._declines += 1
+            else:
+                self._declines = 0
+
+            self.status_changed.emit(
+                f"Focus sample at {self._position:,}: sharpness {score:.1f}; "
+                f"best {self._best_score:.1f} at {self._best_position:,}; "
+                f"declines {self._declines}/{self.STOP_AFTER_DECLINES}."
+            )
+
+            if self._declines >= self.STOP_AFTER_DECLINES:
+                if self._direction == self.NEAR:
+                    self._direction = self.FAR
+                    self._steps_this_direction = 0
+                    self._declines = 0
+                    self.status_changed.emit(
+                        "No sharper focus found on the NEAR side; reversing to search FAR…"
+                    )
+                    self._begin_batch()
+                    return
+
+                # Begin a 12-sample look-ahead (normally 96 focus positions).
+                # This is long enough to pass a nearby false peak without
+                # paying the cost of a full-range sweep.
+                self._peak_confirmation_remaining = self.PEAK_CONFIRMATION_SAMPLES
 
         if self._steps_total >= self.MAX_TOTAL_STEPS:
             self.status_changed.emit(
