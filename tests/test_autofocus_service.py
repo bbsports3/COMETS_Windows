@@ -160,45 +160,58 @@ class AutofocusSearchTests(unittest.TestCase):
         service._send_next_step()
         self.assertEqual(self.telescope.commands[-1], service.FAR)
 
-    def test_near_sweep_runs_to_limit_before_returning_to_start(self):
+    def test_near_limit_reverses_in_place_without_returning_to_start(self):
         service = self.service
-        service._phase = "settling"
-        service._position = 180
-        service._start_position = 100
-        service._best_position = 140
-        service._best_score = 100.0
+        service._phase = "step_wait"
+        service._position = 0
+        service._position_before_step = 1
+        service._last_command_direction = service.NEAR
+        service._near_position_delta = -1
         service._direction = service.NEAR
-        service._steps_total = 80
-        service._steps_this_direction = service.MAX_STEPS_PER_DIRECTION
-        service._near_position_delta = 1
+        service._start_position = 283
+        service._steps_this_direction = 80
 
-        with patch("comets.services.autofocus_service.focus_sharpness", return_value=70.0):
-            service._evaluate_image()
+        service._on_timeout()
 
-        self.assertTrue(service._returning)
-        self.assertEqual(service._return_target, 100)
-        self.assertEqual(service._after_return, "start")
-        self.assertEqual(self.telescope.commands, [service.FAR])
+        self.assertEqual(service._direction, service.FAR)
+        self.assertFalse(service._returning)
+        self.assertEqual(service._phase, "step_wait")
+        self.assertEqual(self.telescope.commands[-1], service.FAR)
 
-    def test_far_sweep_runs_to_limit_before_fine_refinement(self):
+    def test_far_limit_requires_two_consecutive_missing_position_updates(self):
         service = self.service
-        service._phase = "settling"
-        service._position = 20
-        service._start_position = 100
-        service._best_position = 140
+        service._phase = "step_wait"
+        service._position = 999
+        service._position_before_step = 998
+        service._last_command_direction = service.FAR
+        service._best_position = 275
         service._best_score = 100.0
         service._direction = service.FAR
-        service._steps_total = 160
-        service._steps_this_direction = service.MAX_STEPS_PER_DIRECTION
-        service._near_position_delta = 1
 
-        with patch("comets.services.autofocus_service.focus_sharpness", return_value=70.0):
-            service._evaluate_image()
+        service._on_timeout()
+
+        self.assertEqual(service._far_limit_timeouts, 1)
+        self.assertFalse(service._returning)
+        self.assertEqual(self.telescope.commands[-1], service.FAR)
+
+        service._phase = "step_wait"
+        service._position_before_step = 999
+        service._last_command_direction = service.FAR
+        service._on_timeout()
 
         self.assertTrue(service._returning)
-        self.assertEqual(service._return_target, 140)
+        self.assertEqual(service._return_target, 275)
         self.assertEqual(service._after_return, "fine")
-        self.assertEqual(self.telescope.commands, [service.NEAR])
+
+    def test_fine_prep_is_clamped_to_available_near_travel(self):
+        service = self.service
+        service._best_position = 3
+        service._near_position_delta = -1
+
+        service._begin_fine_scan()
+
+        self.assertEqual(service._fine_prep_remaining, 3)
+        self.assertTrue(service._fine_prep_active)
 
     def test_fine_scan_keeps_the_sharpest_position_and_finishes_there(self):
         service = self.service
