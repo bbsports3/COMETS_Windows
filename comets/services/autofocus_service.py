@@ -279,55 +279,20 @@ class AutofocusService(QObject):
                 self._pace_timer.start(self.STEP_INTERVAL_MS)
             return
 
-        if score > self._best_score * (1.0 + self.SHARPNESS_IMPROVEMENT):
+        # Keep the best score across the entire mechanical focus range.
+        # The contrast curve can contain noisy local peaks, so a short run of
+        # declining samples is not sufficient evidence that the global peak
+        # has been passed. The FAR endpoint or hard step budget ends the sweep.
+        if score > self._best_score:
             self._best_score = score
             self._best_position = self._position
-            self._declines = 0
-        elif score < self._best_score * (1.0 - self.SHARPNESS_DECLINE):
-            self._declines += 1
-        else:
-            self._declines = 0
+        self._declines = 0
 
         self.status_changed.emit(
             f"Focus sample at {self._position:,}: sharpness {score:.1f}; "
             f"best {self._best_score:.1f} at {self._best_position:,}; "
-            f"baseline {self._start_score:.1f}; "
-            f"declines {self._declines}/{self.STOP_AFTER_DECLINES}."
+            f"full-range search in progress."
         )
-
-        # Once a real peak has been found, three consecutive coarse samples
-        # below it confirm that focus is moving away. Stop the sweep and refine
-        # around that peak instead of traversing the entire mechanical range.
-        if self._declines >= self.STOP_AFTER_DECLINES:
-            peak_improved = (
-                self._best_score
-                > self._start_score * (1.0 + self.SHARPNESS_IMPROVEMENT)
-            )
-            if peak_improved:
-                self.status_changed.emit(
-                    f"Focus peak found near {self._best_position:,}; "
-                    "sharpness is declining. Returning for fine focus…"
-                )
-                self._begin_return(self._best_position, "fine")
-                return
-
-            # The peak may lie on the opposite side of the starting position.
-            # If this direction never improved on the baseline, reverse once
-            # and search through the starting point before concluding.
-            if self._direction == self.NEAR:
-                self._direction = self.FAR
-                self._steps_this_direction = 0
-                self._declines = 0
-                self.status_changed.emit(
-                    "No sharper focus found on the NEAR side; reversing to search FAR…"
-                )
-                self._begin_batch()
-                return
-
-            # On the FAR sweep, do not accept the starting position as a
-            # focus peak. The true focus may be well beyond it; continue until
-            # sharpness rises above baseline and a later peak is confirmed, or
-            # the documented timeout/safety limit ends the search.
 
         if self._steps_total >= self.MAX_TOTAL_STEPS:
             self.status_changed.emit(
