@@ -58,8 +58,10 @@ class AutofocusService(QObject):
     FAR = 0
     STEPS_PER_SAMPLE = 8
     FINE_SCAN_STEPS = 12
-    MAX_STEPS_PER_DIRECTION = 80
-    MAX_TOTAL_STEPS = 400
+    # Search the complete focus travel instead of limiting each direction
+    # to an arbitrary number of commands. The total remains hard-bounded.
+    MAX_STEPS_PER_DIRECTION = 1200
+    MAX_TOTAL_STEPS = 1200
     MAX_RETURN_STEPS = 160
     FRAME_SETTLE_COUNT = 2
     POSITION_TIMEOUT_MS = 3000
@@ -96,6 +98,7 @@ class AutofocusService(QObject):
         self._after_return = None
         self._fine_prep_remaining = 0
         self._fine_prep_active = False
+        self._far_limit_timeouts = 0
 
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -193,6 +196,7 @@ class AutofocusService(QObject):
         self._timer.stop()
         self._position = position
         self._steps_total += 1
+        self._far_limit_timeouts = 0
 
         if self._position_before_step is not None:
             delta = position - previous_position
@@ -280,15 +284,12 @@ class AutofocusService(QObject):
         else:
             self._declines = 0
 
-        # Complete both bounded directional sweeps regardless of intermediate
-        # score declines. A focus peak may lie on either side of the start.
-        if self._steps_this_direction >= self.MAX_STEPS_PER_DIRECTION:
-            if self._direction == self.NEAR:
-                self.status_changed.emit("NEAR sweep complete; returning to the starting position…")
-                self._begin_return(self._start_position, "start")
-            else:
-                self.status_changed.emit("FAR sweep complete; returning to the best coarse position…")
-                self._begin_return(self._best_position, "fine")
+        # Continue in the current direction until the device reports a
+        # travel limit. Do not stop after an arbitrary 80-command sweep: the
+        # useful focus peak can be far from the starting position.
+        if self._steps_total >= self.MAX_TOTAL_STEPS:
+            self.status_changed.emit("Search safety limit reached; returning to the best focus position…")
+            self._begin_return(self._best_position, "fine")
             return
 
         self._begin_batch()
@@ -300,10 +301,7 @@ class AutofocusService(QObject):
             self.MAX_TOTAL_STEPS - self._steps_total,
         )
         if remaining <= 0:
-            if self._direction == self.NEAR:
-                self._begin_return(self._start_position, "start")
-            else:
-                self._begin_return(self._best_position, "fine")
+            self._begin_return(self._best_position, "fine")
             return
         self._batch_remaining = remaining
         self.status_changed.emit(
@@ -378,6 +376,7 @@ class AutofocusService(QObject):
             self._direction = self.FAR
             self._steps_this_direction = 0
             self._declines = 0
+            self._far_limit_timeouts = 0
             self.status_changed.emit("Starting FAR coarse sweep…")
             self._begin_batch()
         elif after == "fine":
@@ -397,8 +396,10 @@ class AutofocusService(QObject):
         if not self._running:
             return
         if self._phase == "step_wait":
-            # A NEAR step at position zero cannot move any farther. Treat this
-            # as the end of the NEAR sweep, return to the start, then search FAR.
+            # The NEAR endpoint is explicitly observable as position zero.
+            # Reverse immediately there and sweep continuously through the
+            # remaining range; returning to the starting position would waste
+            # travel and could leave the actual focus peak undiscovered.
             if (
                 not self._returning
                 and not self._fine_scanning
@@ -408,11 +409,31 @@ class AutofocusService(QObject):
                 and self._near_position_delta is not None
             ):
                 self._timer.stop()
-                self.status_changed.emit(
-                    "NEAR focus limit reached; reversing direction…"
-                )
-                self._begin_return(self._start_position, "start")
+                self._direction = self.FAR
+                self._steps_this_direction = 0
+                self._declines = 0
+                self.status_changed.emit("NEAR focus limit reached; reversing and continuing the full-range search…")
+                self._begin_batch()
                 return
+
+            # FAR has no documented numeric endpoint. Require two consecutive
+            # no-position-update attempts before treating it as a travel limit;
+            # a single missed notification is more likely a transient delay.
+            if (
+                not self._returning
+                and not self._fine_scanning
+                and self._last_command_direction == self.FAR
+            ):
+                self._timer.stop()
+                self._far_limit_timeouts += 1
+                if self._far_limit_timeouts < 2:
+                    self.status_changed.emit("No FAR position update; checking the endpoint once more…")
+                    self._send_next_step()
+                    return
+                self.status_changed.emit("FAR focus limit reached; returning to the sharpest measured position…")
+                self._begin_return(self._best_position, "fine")
+                return
+
             self._finish(
                 "Autofocus stopped: the Mini did not report the focus-position change. "
                 "No further focus commands were sent."
