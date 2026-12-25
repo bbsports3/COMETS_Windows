@@ -196,7 +196,7 @@ class AutofocusSearchTests(unittest.TestCase):
         self.assertEqual(service._fine_prep_remaining, 3)
         self.assertTrue(service._fine_prep_active)
 
-    def test_coarse_search_stops_after_three_declines_from_a_confirmed_peak(self):
+    def test_coarse_search_stops_after_five_declines_from_a_confirmed_peak(self):
         service = self.service
         service._phase = "settling"
         service._position = 120
@@ -206,7 +206,7 @@ class AutofocusSearchTests(unittest.TestCase):
         service._start_score = 100.0
         service._best_score = 120.0
         service._best_position = 90
-        service._declines = 2
+        service._declines = service.STOP_AFTER_DECLINES - 1
 
         with patch("comets.services.autofocus_service.focus_sharpness", return_value=100.0):
             service._evaluate_image()
@@ -232,6 +232,25 @@ class AutofocusSearchTests(unittest.TestCase):
 
         self.assertFalse(service._returning)
         self.assertEqual(service._direction, service.FAR)
+        self.assertEqual(self.telescope.commands[-1], service.FAR)
+
+    def test_far_search_does_not_stop_at_starting_position_without_a_real_peak(self):
+        service = self.service
+        service._phase = "settling"
+        service._position = 80
+        service._near_position_delta = -1
+        service._direction = service.FAR
+        service._start_score = 100.0
+        service._best_score = 100.0
+        service._best_position = 10
+        service._declines = service.STOP_AFTER_DECLINES - 1
+
+        with patch("comets.services.autofocus_service.focus_sharpness", return_value=80.0):
+            service._evaluate_image()
+
+        self.assertFalse(service._returning)
+        self.assertEqual(service._direction, service.FAR)
+        self.assertEqual(service._phase, "step_wait")
         self.assertEqual(self.telescope.commands[-1], service.FAR)
 
     def test_successful_autofocus_records_shared_telescope_reference(self):
