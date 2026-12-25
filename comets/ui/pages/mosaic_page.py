@@ -558,6 +558,18 @@ class MosaicPage(QWidget):
         tile_number = self.next_tile_index + 1
 
         if self.next_tile_index == 0:
+            if (
+                hasattr(self.telescope, "has_unchanged_autofocus_reference")
+                and self.telescope.has_unchanged_autofocus_reference()
+            ):
+                self._next_tile_focus_action = "initial_autofocus_reused"
+                self._tile_autofocus_active = False
+                self.status.setText(
+                    f"Reusing recent autofocus; telescope has not moved. "
+                    f"Capturing tile {tile_number:02d}..."
+                )
+                self.request_tile_photo()
+                return
             self._next_tile_focus_action = "initial_full_autofocus"
             self.status.setText(
                 f"Establishing initial focus for tile {tile_number:02d}..."
