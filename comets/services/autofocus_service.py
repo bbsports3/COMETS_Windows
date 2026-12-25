@@ -60,8 +60,8 @@ class AutofocusService(QObject):
     FINE_SCAN_STEPS = 12
     # Search the complete focus travel instead of limiting each direction
     # to an arbitrary number of commands. The total remains hard-bounded.
-    MAX_STEPS_PER_DIRECTION = 1200
-    MAX_TOTAL_STEPS = 1200
+    MAX_STEPS_PER_DIRECTION = 1600
+    MAX_TOTAL_STEPS = 1600
     MAX_RETURN_STEPS = 160
     FRAME_SETTLE_COUNT = 2
     POSITION_TIMEOUT_MS = 3000
