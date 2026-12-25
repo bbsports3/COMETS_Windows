@@ -315,10 +315,23 @@ class AutofocusService(QObject):
         # position. Move six NEAR steps, then sample every position while
         # stepping twelve times FAR, centering the refinement around the peak.
         self._fine_scanning = False
-        self._fine_prep_remaining = self.FINE_SCAN_STEPS // 2
+        near_delta = abs(self._near_position_delta or 1)
+        near_travel_available = max(0, int(abs(self._best_position or 0) / near_delta))
+        self._fine_prep_remaining = min(
+            self.FINE_SCAN_STEPS // 2,
+            near_travel_available,
+        )
+        self._direction = self.NEAR
+        if self._fine_prep_remaining <= 0:
+            self._fine_scanning = True
+            self._fine_steps_remaining = self.FINE_SCAN_STEPS
+            self._phase = "settling"
+            self._frames_remaining = self.FRAME_SETTLE_COUNT
+            self._timer.start(self.FRAME_TIMEOUT_MS)
+            self.status_changed.emit("Fine focus: checking positions from the best measured point…")
+            return
         self._fine_prep_active = True
         self._phase = "fine_prep"
-        self._direction = self.NEAR
         self.status_changed.emit("Fine focus: moving to the near side of the best region…")
         self._send_next_step()
 
