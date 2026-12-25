@@ -69,6 +69,7 @@ class AutofocusService(QObject):
     STEP_INTERVAL_MS = 100
     SHARPNESS_IMPROVEMENT = 0.01
     SHARPNESS_DECLINE = 0.015
+    STOP_AFTER_DECLINES = 3
     MIN_SHARPNESS = 0.05
 
     def __init__(self, telescope, camera, parent=None):
@@ -81,6 +82,7 @@ class AutofocusService(QObject):
         self._position = None
         self._best_position = None
         self._best_score = 0.0
+        self._start_score = 0.0
         self._declines = 0
         self._steps_total = 0
         self._steps_this_direction = 0
@@ -133,6 +135,7 @@ class AutofocusService(QObject):
         self._start_position = position
         self._best_position = position
         self._best_score = 0.0
+        self._start_score = 0.0
         self._declines = 0
         self._steps_total = 0
         self._steps_this_direction = 0
@@ -260,6 +263,7 @@ class AutofocusService(QObject):
 
         if self._phase == "baseline":
             self._best_score = score
+            self._start_score = score
             self._best_position = self._position
             self._begin_batch()
             return
@@ -284,11 +288,45 @@ class AutofocusService(QObject):
         else:
             self._declines = 0
 
-        # Continue in the current direction until the device reports a
-        # travel limit. Do not stop after an arbitrary 80-command sweep: the
-        # useful focus peak can be far from the starting position.
+        # Once a real peak has been found, three consecutive coarse samples
+        # below it confirm that focus is moving away. Stop the sweep and refine
+        # around that peak instead of traversing the entire mechanical range.
+        if self._declines >= self.STOP_AFTER_DECLINES:
+            peak_improved = (
+                self._best_score
+                > self._start_score * (1.0 + self.SHARPNESS_IMPROVEMENT)
+            )
+            if peak_improved:
+                self.status_changed.emit(
+                    f"Focus peak found near {self._best_position:,}; "
+                    "sharpness is declining. Returning for fine focus…"
+                )
+                self._begin_return(self._best_position, "fine")
+                return
+
+            # The peak may lie on the opposite side of the starting position.
+            # If this direction never improved on the baseline, reverse once
+            # and search through the starting point before concluding.
+            if self._direction == self.NEAR:
+                self._direction = self.FAR
+                self._steps_this_direction = 0
+                self._declines = 0
+                self.status_changed.emit(
+                    "No sharper focus found on the NEAR side; reversing to search FAR…"
+                )
+                self._begin_batch()
+                return
+
+            self.status_changed.emit(
+                "No sharper focus found beyond the starting region; keeping the best measured position…"
+            )
+            self._begin_return(self._best_position, "fine")
+            return
+
         if self._steps_total >= self.MAX_TOTAL_STEPS:
-            self.status_changed.emit("Search safety limit reached; returning to the best focus position…")
+            self.status_changed.emit(
+                "Search safety limit reached; returning to the best focus position…"
+            )
             self._begin_return(self._best_position, "fine")
             return
 
@@ -458,6 +496,8 @@ class AutofocusService(QObject):
             )
 
     def _finish_success(self) -> None:
+        if hasattr(self.telescope, "record_autofocus_reference"):
+            self.telescope.record_autofocus_reference()
         self._finish(
             f"Autofocus complete. Best focus position: {self._best_position:,} "
             f"(sharpness {self._best_score:.1f})."
