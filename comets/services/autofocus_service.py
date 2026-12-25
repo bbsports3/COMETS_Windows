@@ -288,6 +288,13 @@ class AutofocusService(QObject):
         else:
             self._declines = 0
 
+        self.status_changed.emit(
+            f"Focus sample at {self._position:,}: sharpness {score:.1f}; "
+            f"best {self._best_score:.1f} at {self._best_position:,}; "
+            f"baseline {self._start_score:.1f}; "
+            f"declines {self._declines}/{self.STOP_AFTER_DECLINES}."
+        )
+
         # Once a real peak has been found, three consecutive coarse samples
         # below it confirm that focus is moving away. Stop the sweep and refine
         # around that peak instead of traversing the entire mechanical range.
