@@ -59,9 +59,8 @@ class CameraPage(QWidget):
         layout.addWidget(title)
 
         subtitle = QLabel(
-            "COMETS leaves the DWARFLAB camera settings unchanged when it connects. "
-            "Adjust exposure and gain in DWARFLAB first, or change them here and "
-            "select APPLY & REMEMBER SETTINGS to let COMETS take control."
+            "COMETS reapplies your saved filter and gain when it connects. "
+            "Shutter speed is left unchanged for now."
         )
         subtitle.setWordWrap(True)
         subtitle.setObjectName("Subtitle")
@@ -466,6 +465,20 @@ class CameraPage(QWidget):
             self.operation_status.setText(
                 "One or more camera settings could not be sent. Check the connection."
             )
+
+    def apply_saved_settings(self) -> bool:
+        """Reapply the saved filter and gain once after each SDK connection."""
+        if not self.settings.camera_configured or not self._connected():
+            return False
+        filter_sent = self.telescope.set_camera_filter(self.settings.camera_filter)
+        gain_sent = self.telescope.set_camera_gain(self.settings.camera_gain)
+        all_sent = filter_sent and gain_sent
+        self.operation_status.setText(
+            "Reapplying saved filter and gain..."
+            if all_sent
+            else "Could not reapply saved filter and gain."
+        )
+        return all_sent
 
     def _on_camera_command_result(self, action: str, success: bool, message: str):
         self.operation_status.setText(message)
