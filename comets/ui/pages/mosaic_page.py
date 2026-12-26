@@ -475,8 +475,13 @@ class MosaicPage(QWidget):
         self.status.setText(message)
 
     def _show_alignment_failure(self, reason):
+        heading = (
+            "SCENE TRACKING LOST — ALIGNMENT FAILED"
+            if "tracking lost" in reason.lower()
+            else "ALIGNMENT FAILED"
+        )
         self.status.setText(
-            "ALIGNMENT FAILED — SCENE TRACKING LOST\n"
+            f"{heading}\n"
             f"{reason}\n"
             "MOTORS STOPPED. DO NOT CAPTURE. Press CANCEL, then NEW MOSAIC "
             "and redraw the selection."
@@ -618,7 +623,6 @@ class MosaicPage(QWidget):
             self.sequence_active = False
             self.mosaic.alignment_state = "FAILED"
             self.mosaic.alignment_message = "Wide camera lost - alignment stopped"
-            self.align_button.setEnabled(True)
             self._show_alignment_failure(self.mosaic.alignment_message)
             self.align_button.setEnabled(False)
             self.capture_button.setEnabled(False)
@@ -798,6 +802,7 @@ class MosaicPage(QWidget):
         self.capture_button.setEnabled(False)
         self.cancel_button.setEnabled(False)
 
+        self.status.setStyleSheet("")
         self.status.setText("Mosaic cancelled.")
 
     def show_frame(self, image):
