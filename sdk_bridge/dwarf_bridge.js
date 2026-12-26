@@ -373,9 +373,17 @@ async function main() {
     await dwarf.connect();
     await reportCameraState();
 
-    // Do not change the Mini's camera/shooting mode during connection.
-    // RTSP streams are opened independently by the camera service; camera
-    // SDK initialization remains lazy for explicit controls and still capture.
+    // Enter normal camera mode only. Do not open the telephoto still
+    // camera or change shooting mode, gain, exposure, or filter here.
+    try {
+        const result = await dwarf.taskCenter.enterCamera();
+        report("camera_mode_entered", { success: true, result: result ?? null });
+        await reportCameraState();
+    } catch (error) {
+        report("camera_mode_entry_failed", {
+            message: error?.message || String(error)
+        });
+    }
 
     report("connected", { host, connected: dwarf.connected });
     focusPositionUnsubscribe = dwarf.on(Command.NOTIFY_FOCUS_POSITION, (packet, decoded) => {
