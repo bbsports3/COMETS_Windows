@@ -48,31 +48,6 @@ function report(event, details = {}) {
     console.log(JSON.stringify({ event, ...details }));
 }
 
-async function reportCameraState() {
-    try {
-        const state = await dwarf.taskCenter.getDeviceStateInfo();
-        const tele = state?.teleCameraStateInfo ?? state?.tele_camera_state_info ?? {};
-        const wide = state?.wideCameraStateInfo ?? state?.wide_camera_state_info ?? {};
-        report("camera_state", {
-            shootingMode: state?.shootingMode ?? state?.shooting_mode ?? null,
-            teleStreamType: tele?.streamType ?? tele?.stream_type ?? null,
-            teleResolution: [
-                tele?.resolutionWidth ?? tele?.resolution_width ?? null,
-                tele?.resolutionHeight ?? tele?.resolution_height ?? null
-            ],
-            wideStreamType: wide?.streamType ?? wide?.stream_type ?? null,
-            wideResolution: [
-                wide?.resolutionWidth ?? wide?.resolution_width ?? null,
-                wide?.resolutionHeight ?? wide?.resolution_height ?? null
-            ]
-        });
-    } catch (error) {
-        report("camera_state_unavailable", {
-            message: error?.message || String(error)
-        });
-    }
-}
-
 async function ensureTeleCameraReady() {
     if (!dwarf || !dwarf.connected) {
         throw new Error("DWARF Mini is not connected.");
@@ -371,20 +346,6 @@ async function main() {
         logLevel: "warn"
     });
     await dwarf.connect();
-    await reportCameraState();
-
-    // Enter normal camera mode only. Do not open the telephoto still
-    // camera or change shooting mode, gain, exposure, or filter here.
-    try {
-        const result = await dwarf.taskCenter.enterCamera();
-        report("camera_mode_entered", { success: true, result: result ?? null });
-        await reportCameraState();
-    } catch (error) {
-        report("camera_mode_entry_failed", {
-            message: error?.message || String(error)
-        });
-    }
-
     report("connected", { host, connected: dwarf.connected });
     focusPositionUnsubscribe = dwarf.on(Command.NOTIFY_FOCUS_POSITION, (packet, decoded) => {
         const position = Number(decoded?.pos);
