@@ -37,7 +37,6 @@ class MainWindow(QMainWindow):
         self._mosaic_auto_start_pending = False
         self._closing = False
         self._shutdown_complete = False
-        self._camera_preferences_applied = False
 
         self.setWindowTitle("DWARF MINI COMETS")
         self.resize(1180, 760)
@@ -420,12 +419,8 @@ class MainWindow(QMainWindow):
     def on_telescope_status(self, status):
         self.status_strip.set_connection_status(status)
 
-        if status.state != ConnectionState.CONNECTED:
-            self._camera_preferences_applied = False
-        elif not self._camera_preferences_applied:
-            self._camera_preferences_applied = True
-            self.pages["camera"].apply_saved_settings()
-
+        # Preserve camera settings already configured through the DWARFLAB app.
+        # COMETS only changes them after an explicit user action.
         self.pages["home"].set_connection_message(
             status.message
         )
