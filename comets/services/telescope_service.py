@@ -267,6 +267,24 @@ class TelescopeService(QObject):
             return False
         return self._send_command({"action": "camera_set_gain", "value": value})
 
+    def set_camera_exposure(self, value_ms: int) -> bool:
+        if (
+            isinstance(value_ms, bool)
+            or not isinstance(value_ms, int)
+            or not 1 <= value_ms <= 90000
+            or not self.is_connected()
+        ):
+            return False
+        return self._send_command({
+            "action": "camera_set_exposure",
+            "value": value_ms,
+        })
+
+    def set_camera_auto_exposure(self) -> bool:
+        if not self.is_connected():
+            return False
+        return self._send_command({"action": "camera_auto_exposure"})
+
     def _send_command(self, command: dict) -> bool:
         if self._process.state() != QProcess.ProcessState.Running:
             return False
