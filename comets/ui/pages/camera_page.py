@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QComboBox,
     QSpinBox,
+    QDoubleSpinBox,
     QCheckBox,
     QGroupBox,
     QScrollArea,
@@ -149,6 +150,22 @@ class CameraPage(QWidget):
         self.gain_spin.setValue(max(0, min(240, int(self.settings.camera_gain))))
         self.gain_spin.setSuffix("")
         params_layout.addWidget(self.gain_spin, 1, 1)
+
+        params_layout.addWidget(QLabel("Shutter speed (seconds)"), 2, 0)
+        self.exposure_spin = QDoubleSpinBox()
+        self.exposure_spin.setRange(0.001, 90.0)
+        self.exposure_spin.setDecimals(3)
+        self.exposure_spin.setSingleStep(0.001)
+        self.exposure_spin.setSuffix(" s")
+        self.exposure_spin.setValue(
+            max(1, min(90000, int(self.settings.camera_exposure_ms))) / 1000.0
+        )
+        params_layout.addWidget(self.exposure_spin, 2, 1)
+
+        self.auto_exposure_button = QPushButton("AUTO EXPOSURE")
+        self.auto_exposure_button.setMinimumHeight(48)
+        self.auto_exposure_button.clicked.connect(self._auto_exposure)
+        params_layout.addWidget(self.auto_exposure_button, 3, 0, 1, 2)
         layout.addWidget(params_group)
 
         # Calibration offsets are local alignment settings, not camera commands.
@@ -323,6 +340,8 @@ class CameraPage(QWidget):
         self.apply_button.setEnabled(connected and not running)
         self.filter_combo.setEnabled(connected and not running)
         self.gain_spin.setEnabled(connected and not running)
+        self.exposure_spin.setEnabled(connected and not running)
+        self.auto_exposure_button.setEnabled(connected and not running)
         self.autofocus_button.setEnabled(connected)
         self.autofocus_button.setText(
             "CANCEL AUTOFOCUS" if running else "AUTOFOCUS"
@@ -358,6 +377,16 @@ class CameraPage(QWidget):
 
     def _on_focus_position(self, position: int):
         self.focus_position.setText(f"Focus position: {position:,}")
+
+    def _auto_exposure(self):
+        if not self._connected():
+            return
+        if self.telescope.set_camera_auto_exposure():
+            self.settings.camera_auto_exposure = True
+            save_settings(self.settings)
+            self.operation_status.setText("Automatic exposure enabled.")
+        else:
+            self.operation_status.setText("Could not enable automatic exposure.")
 
     def _autofocus(self):
         if self.autofocus.is_running:
@@ -411,6 +440,8 @@ class CameraPage(QWidget):
             return
         self.settings.camera_filter = self.filter_combo.currentData()
         self.settings.camera_gain = self.gain_spin.value()
+        self.settings.camera_exposure_ms = round(self.exposure_spin.value() * 1000)
+        self.settings.camera_auto_exposure = False
         self.settings.tele_boresight_offset_x = self.boresight_x_spin.value()
         self.settings.tele_boresight_offset_y = self.boresight_y_spin.value()
         self.settings.target_selection_magnification_enabled = (
@@ -421,10 +452,15 @@ class CameraPage(QWidget):
         )
         self.settings.camera_configured = True
         save_settings(self.settings)
-        self.operation_status.setText("Saving boresight and applying filter and gain...")
+        self.operation_status.setText(
+            "Applying filter, gain, and manual shutter speed..."
+        )
         filter_sent = self.telescope.set_camera_filter(self.settings.camera_filter)
         gain_sent = self.telescope.set_camera_gain(self.settings.camera_gain)
-        if not filter_sent or not gain_sent:
+        exposure_sent = self.telescope.set_camera_exposure(
+            self.settings.camera_exposure_ms
+        )
+        if not filter_sent or not gain_sent or not exposure_sent:
             self.operation_status.setText(
                 "One or more camera settings could not be sent. Check the connection."
             )
@@ -435,12 +471,19 @@ class CameraPage(QWidget):
             return False
         filter_sent = self.telescope.set_camera_filter(self.settings.camera_filter)
         gain_sent = self.telescope.set_camera_gain(self.settings.camera_gain)
+        if self.settings.camera_auto_exposure:
+            exposure_sent = self.telescope.set_camera_auto_exposure()
+        else:
+            exposure_sent = self.telescope.set_camera_exposure(
+                self.settings.camera_exposure_ms
+            )
+        all_sent = filter_sent and gain_sent and exposure_sent
         self.operation_status.setText(
             "Reapplying saved camera setup..."
-            if filter_sent and gain_sent
+            if all_sent
             else "Could not reapply all saved camera settings."
         )
-        return filter_sent and gain_sent
+        return all_sent
 
     def _on_camera_command_result(self, action: str, success: bool, message: str):
         self.operation_status.setText(message)
