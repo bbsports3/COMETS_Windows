@@ -346,10 +346,11 @@ async function main() {
         logLevel: "warn"
     });
     await dwarf.connect();
-    report("connected", { host, connected: dwarf.connected });
-    // The Mini's telephoto RTSP endpoint may reject DESCRIBE until the
-    // camera has been explicitly opened through the DWARF SDK. This starts
-    // the camera without applying or changing exposure, gain, or filter.
+    // Initialize the telephoto camera before announcing SDK readiness.
+    // COMETS starts RTSP workers as soon as it receives "connected"; reporting
+    // that event first can race the camera-open command and cause ch0 to reject
+    // the initial RTSP DESCRIBE request. This does not change gain, exposure,
+    // or filter settings.
     try {
         await ensureTeleCameraReady();
         report("tele_camera_ready", { success: true });
@@ -360,6 +361,7 @@ async function main() {
             message: error?.message || String(error)
         });
     }
+    report("connected", { host, connected: dwarf.connected });
     focusPositionUnsubscribe = dwarf.on(Command.NOTIFY_FOCUS_POSITION, (packet, decoded) => {
         const position = Number(decoded?.pos);
         if (Number.isFinite(position)) report("focus_position", { position });
