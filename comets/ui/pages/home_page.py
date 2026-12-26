@@ -63,3 +63,14 @@ class HomePage(QWidget):
 
     def set_connection_message(self, message):
         self.notice.setText(message)
+
+    def set_connection_state(self, state):
+        if state == "connected":
+            self.connect_button.setText("DISCONNECT FROM DWARF MINI")
+            self.connect_button.setEnabled(True)
+        elif state == "connecting":
+            self.connect_button.setText("CONNECTING...")
+            self.connect_button.setEnabled(False)
+        else:
+            self.connect_button.setText("CONNECT TO DWARF MINI")
+            self.connect_button.setEnabled(True)
