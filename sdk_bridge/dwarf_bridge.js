@@ -48,6 +48,31 @@ function report(event, details = {}) {
     console.log(JSON.stringify({ event, ...details }));
 }
 
+async function reportCameraState() {
+    try {
+        const state = await dwarf.taskCenter.getDeviceStateInfo();
+        const tele = state?.teleCameraStateInfo ?? state?.tele_camera_state_info ?? {};
+        const wide = state?.wideCameraStateInfo ?? state?.wide_camera_state_info ?? {};
+        report("camera_state", {
+            shootingMode: state?.shootingMode ?? state?.shooting_mode ?? null,
+            teleStreamType: tele?.streamType ?? tele?.stream_type ?? null,
+            teleResolution: [
+                tele?.resolutionWidth ?? tele?.resolution_width ?? null,
+                tele?.resolutionHeight ?? tele?.resolution_height ?? null
+            ],
+            wideStreamType: wide?.streamType ?? wide?.stream_type ?? null,
+            wideResolution: [
+                wide?.resolutionWidth ?? wide?.resolution_width ?? null,
+                wide?.resolutionHeight ?? wide?.resolution_height ?? null
+            ]
+        });
+    } catch (error) {
+        report("camera_state_unavailable", {
+            message: error?.message || String(error)
+        });
+    }
+}
+
 async function ensureTeleCameraReady() {
     if (!dwarf || !dwarf.connected) {
         throw new Error("DWARF Mini is not connected.");
@@ -346,6 +371,8 @@ async function main() {
         logLevel: "warn"
     });
     await dwarf.connect();
+    // Read camera state without changing shooting mode or camera settings.
+    await reportCameraState();
     // Do not open the still-photo telephoto camera during SDK startup.
     // Let the independent RTSP endpoint establish its live stream first.
     // Camera SDK initialization remains lazy for explicit camera controls
