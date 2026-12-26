@@ -19,7 +19,6 @@ class FocusCheckService(QObject):
     FRAME_TIMEOUT_MS = 3000
     STEP_INTERVAL_MS = 100
     SHARPNESS_IMPROVEMENT = 0.20
-    DIRECTIONAL_IMPROVEMENT = 0.10
     MIN_SHARPNESS = 0.05
 
     def __init__(self, telescope, camera, parent=None):
@@ -57,28 +56,23 @@ class FocusCheckService(QObject):
 
     @classmethod
     def should_refocus(cls, baseline: float, near: float, far: float) -> bool:
-        """Require a large gain over baseline and a clear directional preference.
+        """Require one direction to improve while the opposite direction worsens.
 
-        The directional comparison helps reject cases where both probes rise
-        together because of scene/illumination variation rather than focus.
+        A genuine focus shift should produce a directional response around the
+        current position: one probe gets sharper and the other gets softer.
+        Requiring a 20% gain in the improving direction helps reject noise.
         """
         if baseline < cls.MIN_SHARPNESS:
             return False
 
         threshold = baseline * (1.0 + cls.SHARPNESS_IMPROVEMENT)
-        candidates = [
-            score for score in (near, far)
-            if score >= cls.MIN_SHARPNESS and score > threshold
-        ]
-        if not candidates:
-            return False
+        near_improves = near >= cls.MIN_SHARPNESS and near > threshold
+        far_improves = far >= cls.MIN_SHARPNESS and far > threshold
 
-        best_neighbor = max(candidates)
-        other_neighbor = min(near, far)
-        directional_threshold = other_neighbor * (
-            1.0 + cls.DIRECTIONAL_IMPROVEMENT
+        return (
+            (near_improves and far < baseline)
+            or (far_improves and near < baseline)
         )
-        return best_neighbor > directional_threshold
 
     def start(self) -> bool:
         if self._running or not self.telescope.is_connected():
