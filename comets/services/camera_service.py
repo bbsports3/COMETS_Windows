@@ -48,8 +48,16 @@ class _StreamWorker(QThread):
             )
 
             try:
-                # Match the original working DWARF tracker initialization.
-                capture = cv2.VideoCapture(self.url, cv2.CAP_FFMPEG)
+                # Bound FFmpeg connection/read waits so shutdown can interrupt
+                # unavailable or stalled RTSP streams promptly.
+                capture = cv2.VideoCapture(
+                    self.url,
+                    cv2.CAP_FFMPEG,
+                    [
+                        cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 3000,
+                        cv2.CAP_PROP_READ_TIMEOUT_MSEC, 1000,
+                    ],
+                )
                 opened = capture.isOpened()
 
                 if not opened:
