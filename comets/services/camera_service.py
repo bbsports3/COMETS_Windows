@@ -16,9 +16,10 @@ class _StreamWorker(QThread):
         self.url = url
         self.camera_name = camera_name
         self._stop_requested = False
-        # Bound queued Qt image events; the wide feed drives tracking while
-        # the telephoto PiP only needs a lightweight preview.
-        self._frame_interval = 1.0 / (12 if camera_name == "wide" else 6)
+        # The wide feed is rate-limited to keep tracking/UI work bounded.
+        # Telephoto already arrives at only about 6 FPS; applying another
+        # 6 FPS limiter drops alternating frames due to timing jitter.
+        self._frame_interval = 1.0 / 12 if camera_name == "wide" else 0.0
         self._last_frame_emit = 0.0
         self._stats_started = time.monotonic()
         self._decoded_frames = 0
@@ -29,7 +30,7 @@ class _StreamWorker(QThread):
 
     def _should_emit_frame(self, now=None):
         now = time.monotonic() if now is None else now
-        if now - self._last_frame_emit < self._frame_interval:
+        if self._frame_interval > 0 and now - self._last_frame_emit < self._frame_interval:
             return False
         self._last_frame_emit = now
         return True
