@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import json
@@ -233,7 +232,7 @@ class TelescopeService(QObject):
             "action": "capture_photo",
             "outputDir": folder,
         })
-    
+
     def camera_focus_start(self, direction: int) -> bool:
         if direction not in (0, 1) or not self.is_connected():
             return False
@@ -341,7 +340,20 @@ class TelescopeService(QObject):
 
         event = message.get("event")
 
-        if event == "connecting":
+        if event == "tele_camera_ready":
+            success = message.get("success") is True
+            detail = message.get("message")
+            if success:
+                output = "TELEPHOTO SDK INITIALIZATION: SUCCESS"
+            else:
+                output = (
+                    "TELEPHOTO SDK INITIALIZATION: FAILED"
+                    + (f" — {detail}" if detail else "")
+                )
+            print(output, flush=True)
+            self.log_message.emit(output)
+
+        elif event == "connecting":
             self._set_status(
                 ConnectionState.CONNECTING,
                 f"Connecting to DWARF Mini at {message.get('host', self._host)}...",
@@ -381,7 +393,7 @@ class TelescopeService(QObject):
 
         elif event == "motor_stopped":
             self.motor_status_changed.emit("stopped")
-            
+
         elif event == "focus_position":
             position = message.get("position")
             if isinstance(position, int) and not isinstance(position, bool):
