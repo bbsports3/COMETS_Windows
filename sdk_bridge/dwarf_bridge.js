@@ -347,6 +347,19 @@ async function main() {
     });
     await dwarf.connect();
     report("connected", { host, connected: dwarf.connected });
+    // The Mini's telephoto RTSP endpoint may reject DESCRIBE until the
+    // camera has been explicitly opened through the DWARF SDK. This starts
+    // the camera without applying or changing exposure, gain, or filter.
+    try {
+        await ensureTeleCameraReady();
+        report("tele_camera_ready", { success: true });
+    } catch (error) {
+        cameraReady = false;
+        report("tele_camera_ready", {
+            success: false,
+            message: error?.message || String(error)
+        });
+    }
     focusPositionUnsubscribe = dwarf.on(Command.NOTIFY_FOCUS_POSITION, (packet, decoded) => {
         const position = Number(decoded?.pos);
         if (Number.isFinite(position)) report("focus_position", { position });
