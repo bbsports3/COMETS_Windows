@@ -6,7 +6,7 @@ from comets.services.autofocus_service import focus_sharpness
 
 
 class FocusCheckService(QObject):
-    """Quickly test whether the current focus is still near a local sharpness peak."""
+    """Quickly test whether the current focus is clearly off a local sharpness peak."""
 
     status_changed = Signal(str)
     finished = Signal(bool, str)
@@ -18,7 +18,8 @@ class FocusCheckService(QObject):
     POSITION_TIMEOUT_MS = 3000
     FRAME_TIMEOUT_MS = 3000
     STEP_INTERVAL_MS = 100
-    SHARPNESS_IMPROVEMENT = 0.12
+    SHARPNESS_IMPROVEMENT = 0.20
+    DIRECTIONAL_IMPROVEMENT = 0.10
     MIN_SHARPNESS = 0.05
 
     def __init__(self, telescope, camera, parent=None):
@@ -56,13 +57,28 @@ class FocusCheckService(QObject):
 
     @classmethod
     def should_refocus(cls, baseline: float, near: float, far: float) -> bool:
-        """Return true only when a neighboring focus sample is clearly sharper."""
+        """Require a large gain over baseline and a clear directional preference.
+
+        The directional comparison helps reject cases where both probes rise
+        together because of scene/illumination variation rather than focus.
+        """
         if baseline < cls.MIN_SHARPNESS:
             return False
+
         threshold = baseline * (1.0 + cls.SHARPNESS_IMPROVEMENT)
-        return near >= cls.MIN_SHARPNESS and near > threshold or (
-            far >= cls.MIN_SHARPNESS and far > threshold
+        candidates = [
+            score for score in (near, far)
+            if score >= cls.MIN_SHARPNESS and score > threshold
+        ]
+        if not candidates:
+            return False
+
+        best_neighbor = max(candidates)
+        other_neighbor = min(near, far)
+        directional_threshold = other_neighbor * (
+            1.0 + cls.DIRECTIONAL_IMPROVEMENT
         )
+        return best_neighbor > directional_threshold
 
     def start(self) -> bool:
         if self._running or not self.telescope.is_connected():
@@ -189,17 +205,17 @@ class FocusCheckService(QObject):
                     "Quick focus check could not restore the starting position."
                 )
                 return
-            needs_refocus = self.should_refocus(
-                self._scores.get("baseline", 0.0),
-                self._scores.get("near", 0.0),
-                self._scores.get("far", 0.0),
-            )
+            baseline = self._scores.get("baseline", 0.0)
+            near = self._scores.get("near", 0.0)
+            far = self._scores.get("far", 0.0)
+            needs_refocus = self.should_refocus(baseline, near, far)
             if needs_refocus:
                 self._finish(
                     True,
-                    "A nearby focus position is noticeably sharper; running full autofocus.",
+                    "A neighboring position is at least 20% sharper and clearly "
+                    "outperforms the opposite probe; running full autofocus.",
                 )
-            elif self._scores.get("baseline", 0.0) < self.MIN_SHARPNESS:
+            elif baseline < self.MIN_SHARPNESS:
                 self._finish(
                     False,
                     "Not enough image detail for a reliable quick focus check; "
@@ -208,7 +224,8 @@ class FocusCheckService(QObject):
             else:
                 self._finish(
                     False,
-                    "Current focus is still near the sharpness peak; skipping full autofocus.",
+                    "Quick focus check found no strong, directional evidence of "
+                    "a focus change; keeping current focus.",
                 )
 
     def _begin_sample(self, phase: str) -> None:
