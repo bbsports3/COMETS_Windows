@@ -346,21 +346,10 @@ async function main() {
         logLevel: "warn"
     });
     await dwarf.connect();
-    // Initialize the telephoto camera before announcing SDK readiness.
-    // COMETS starts RTSP workers as soon as it receives "connected"; reporting
-    // that event first can race the camera-open command and cause ch0 to reject
-    // the initial RTSP DESCRIBE request. This does not change gain, exposure,
-    // or filter settings.
-    try {
-        await ensureTeleCameraReady();
-        report("tele_camera_ready", { success: true });
-    } catch (error) {
-        cameraReady = false;
-        report("tele_camera_ready", {
-            success: false,
-            message: error?.message || String(error)
-        });
-    }
+    // Do not open the still-photo telephoto camera during SDK startup.
+    // Let the independent RTSP endpoint establish its live stream first.
+    // Camera SDK initialization remains lazy for explicit camera controls
+    // and still capture; startup does not alter gain, exposure, or filter.
     report("connected", { host, connected: dwarf.connected });
     focusPositionUnsubscribe = dwarf.on(Command.NOTIFY_FOCUS_POSITION, (packet, decoded) => {
         const position = Number(decoded?.pos);
