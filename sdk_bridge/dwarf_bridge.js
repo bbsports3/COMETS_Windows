@@ -275,9 +275,28 @@ async function handleCommand(command) {
         await queueCameraOperation("gain", async () => {
             await ensureTeleCameraReady();
             await dwarf.cameraTele.setGain(value);
-            // DWARF Mini can switch exposure to a fixed shutter value when
-            // gain changes. Restore automatic exposure immediately afterward.
+            // Keep exposure under manual control after changing gain.
             // The SDK protocol uses mode 0 for Auto and mode 1 for Manual.
+            await dwarf.cameraTele.setExposureMode(1);
+        });
+    } else if (command.action === "camera_set_exposure") {
+        const value = Number(command.value);
+        if (!Number.isInteger(value) || value < 1 || value > 90000) {
+            report("camera_command_result", {
+                action: "exposure",
+                success: false,
+                message: "Shutter speed must be an integer from 1 to 90000 milliseconds."
+            });
+            return;
+        }
+        await queueCameraOperation("exposure", async () => {
+            await ensureTeleCameraReady();
+            await dwarf.cameraTele.setExposureMode(1);
+            await dwarf.cameraTele.setExposure(value);
+        });
+    } else if (command.action === "camera_auto_exposure") {
+        await queueCameraOperation("auto_exposure", async () => {
+            await ensureTeleCameraReady();
             await dwarf.cameraTele.setExposureMode(0);
         });
     } else if (command.action === "shutdown") {
