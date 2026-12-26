@@ -59,8 +59,8 @@ class CameraPage(QWidget):
         layout.addWidget(title)
 
         subtitle = QLabel(
-            "Configure the telephoto camera here. Your saved filter and gain "
-            "are reapplied when the DWARF Mini reconnects."
+            "Configure the telephoto camera here. Your saved filter, gain, "
+            "and shutter speed are reapplied when the DWARF Mini reconnects."
         )
         subtitle.setWordWrap(True)
         subtitle.setObjectName("Subtitle")
@@ -383,6 +383,7 @@ class CameraPage(QWidget):
             return
         if self.telescope.set_camera_auto_exposure():
             self.settings.camera_auto_exposure = True
+            self.settings.camera_configured = True
             save_settings(self.settings)
             self.operation_status.setText("Automatic exposure enabled.")
         else:
