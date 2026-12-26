@@ -359,6 +359,8 @@ class MosaicPage(QWidget):
         layout.addWidget(self.view, 1)
 
         self.status = QLabel("Start a new mosaic, then drag over the wide view.")
+        self.status.setWordWrap(True)
+        self.status.setMinimumHeight(42)
         layout.addWidget(self.status)
 
         row = QHBoxLayout()
@@ -471,6 +473,18 @@ class MosaicPage(QWidget):
             worker.deleteLater()
     def set_connection_status(self, message):
         self.status.setText(message)
+
+    def _show_alignment_failure(self, reason):
+        self.status.setText(
+            "ALIGNMENT FAILED — SCENE TRACKING LOST\n"
+            f"{reason}\n"
+            "MOTORS STOPPED. DO NOT CAPTURE. Press CANCEL, then NEW MOSAIC "
+            "and redraw the selection."
+        )
+        self.status.setStyleSheet(
+            "QLabel { background-color: #7a1717; color: white; "
+            "font-weight: bold; padding: 8px; border: 2px solid #ff5555; }"
+        )
 
     def _on_telescope_status(self, status):
         if self.telescope.is_connected() or not (
@@ -605,7 +619,9 @@ class MosaicPage(QWidget):
             self.mosaic.alignment_state = "FAILED"
             self.mosaic.alignment_message = "Wide camera lost - alignment stopped"
             self.align_button.setEnabled(True)
-            self.status.setText(self.mosaic.alignment_message)
+            self._show_alignment_failure(self.mosaic.alignment_message)
+            self.align_button.setEnabled(False)
+            self.capture_button.setEnabled(False)
             return
 
         if message.startswith((
@@ -754,6 +770,7 @@ class MosaicPage(QWidget):
 
         self.view.active = True
         self.view.clear_selection()
+        self.status.setStyleSheet("")
 
         self.new_button.setEnabled(False)
         self.align_button.setEnabled(False)
@@ -805,7 +822,9 @@ class MosaicPage(QWidget):
         if self.mosaic.alignment_state == "SLEW":
             state = self.mosaic.update_alignment(self.cv_frame)
 
-            if state == "SLEW":
+            if state in ("SLEW", "FAILED"):
+                # On failure, freeze the last measured overlay position instead
+                # of snapping back to the previous confirmed scene transform.
                 display_transform = (
                     self.mosaic.slew_transform @ self.mosaic.scene_transform
                 )
@@ -829,11 +848,16 @@ class MosaicPage(QWidget):
             elif state == "FAILED":
                 self.sequence_active = False
                 self.capture_in_progress = False
-                self.status.setText(self.mosaic.alignment_message)
-                self.align_button.setEnabled(True)
+                self._show_alignment_failure(self.mosaic.alignment_message)
+                self.align_button.setEnabled(False)
                 self.capture_button.setEnabled(False)
         else:
-            display_transform = self.mosaic.scene_transform
+            if self.mosaic.alignment_state == "FAILED":
+                display_transform = (
+                    self.mosaic.slew_transform @ self.mosaic.scene_transform
+                )
+            else:
+                display_transform = self.mosaic.scene_transform
             self.view.set_overlay_transform(display_transform)
 
         # The telephoto camera's FOV is fixed relative to the wide camera.
@@ -875,6 +899,7 @@ class MosaicPage(QWidget):
 
         self.view.tiles = tiles
         self.view.update()
+        self.status.setStyleSheet("")
 
         self.align_button.setEnabled(covered and within_frame and bool(tiles))
 
