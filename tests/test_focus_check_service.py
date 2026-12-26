@@ -17,26 +17,34 @@ class FocusCheckDecisionTests(unittest.TestCase):
             FocusCheckService.should_refocus(100.0, 121.0, 95.0)
         )
 
-    def test_requests_full_autofocus_when_near_position_is_clearly_sharper(self):
+    def test_requests_full_autofocus_when_near_improves_and_far_worsens(self):
         self.assertTrue(
-            FocusCheckService.should_refocus(100.0, 125.0, 100.0)
+            FocusCheckService.should_refocus(100.0, 125.0, 95.0)
         )
 
-    def test_requests_full_autofocus_when_far_position_is_clearly_sharper(self):
+    def test_requests_full_autofocus_when_far_improves_and_near_worsens(self):
         self.assertTrue(
             FocusCheckService.should_refocus(100.0, 95.0, 125.0)
         )
 
-    def test_rejects_similar_improvement_on_both_sides(self):
-        # A broad score increase on both sides is less convincing evidence
-        # of a focus shift and may reflect scene or illumination variation.
+    def test_rejects_improvement_when_both_directions_get_sharper(self):
         self.assertFalse(
             FocusCheckService.should_refocus(100.0, 125.0, 122.0)
         )
 
-    def test_rejects_small_directional_difference(self):
+    def test_rejects_improvement_when_opposite_direction_is_unchanged(self):
         self.assertFalse(
-            FocusCheckService.should_refocus(100.0, 125.0, 118.0)
+            FocusCheckService.should_refocus(100.0, 125.0, 100.0)
+        )
+
+    def test_rejects_when_both_directions_get_softer(self):
+        self.assertFalse(
+            FocusCheckService.should_refocus(100.0, 95.0, 90.0)
+        )
+
+    def test_rejects_small_improvement_even_when_opposite_direction_worsens(self):
+        self.assertFalse(
+            FocusCheckService.should_refocus(100.0, 119.0, 95.0)
         )
 
     def test_ignores_neighbor_samples_without_enough_detail(self):
