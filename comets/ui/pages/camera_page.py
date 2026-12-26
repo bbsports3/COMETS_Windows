@@ -467,16 +467,27 @@ class CameraPage(QWidget):
             )
 
     def apply_saved_settings(self) -> bool:
-        """Reapply the saved filter and gain once after each SDK connection."""
-        if not self.settings.camera_configured or not self._connected():
+        """Initialize the telephoto preview with auto exposure on connection."""
+        if not self._connected():
             return False
-        filter_sent = self.telescope.set_camera_filter(self.settings.camera_filter)
-        gain_sent = self.telescope.set_camera_gain(self.settings.camera_gain)
-        all_sent = filter_sent and gain_sent
+
+        # Restore saved filter/gain when configured. Gain selects manual
+        # exposure in the SDK, so auto exposure must be sent after it.
+        filter_sent = gain_sent = True
+        if self.settings.camera_configured:
+            filter_sent = self.telescope.set_camera_filter(
+                self.settings.camera_filter
+            )
+            gain_sent = self.telescope.set_camera_gain(
+                self.settings.camera_gain
+            )
+
+        auto_exposure_sent = self.telescope.set_camera_auto_exposure()
+        all_sent = filter_sent and gain_sent and auto_exposure_sent
         self.operation_status.setText(
-            "Reapplying saved filter and gain..."
+            "Initializing camera with automatic exposure..."
             if all_sent
-            else "Could not reapply saved filter and gain."
+            else "Could not initialize all camera settings. Check the connection."
         )
         return all_sent
 
