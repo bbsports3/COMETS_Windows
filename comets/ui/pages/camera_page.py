@@ -526,43 +526,6 @@ class CameraPage(QWidget):
                 "One or more camera settings could not be sent. Check the connection."
             )
 
-    def apply_startup_auto_exposure(self) -> bool:
-        """Keep the startup exposure workaround without changing filter or gain."""
-        if not self._connected():
-            return False
-        sent = self.telescope.set_camera_auto_exposure()
-        self.operation_status.setText(
-            "Mini settings loaded. Initializing automatic exposure..."
-            if sent
-            else "Mini settings loaded, but automatic exposure initialization failed."
-        )
-        return sent
-
-    def apply_saved_settings(self) -> bool:
-        """Fallback initialization when Mini settings cannot be read."""
-        if not self._connected():
-            return False
-
-        # Restore saved filter/gain when configured. Gain selects manual
-        # exposure in the SDK, so auto exposure must be sent after it.
-        filter_sent = gain_sent = True
-        if self.settings.camera_configured:
-            filter_sent = self.telescope.set_camera_filter(
-                self.settings.camera_filter
-            )
-            gain_sent = self.telescope.set_camera_gain(
-                self.settings.camera_gain
-            )
-
-        auto_exposure_sent = self.telescope.set_camera_auto_exposure()
-        all_sent = filter_sent and gain_sent and auto_exposure_sent
-        self.operation_status.setText(
-            "Initializing camera with automatic exposure..."
-            if all_sent
-            else "Could not initialize all camera settings. Check the connection."
-        )
-        return all_sent
-
     def _on_camera_command_result(self, action: str, success: bool, message: str):
         self.operation_status.setText(message)
         if action == "read_parameters":
