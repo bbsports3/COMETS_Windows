@@ -37,6 +37,7 @@ class FocusCheckService(QObject):
         self._steps_remaining = 0
         self._frames_remaining = 0
         self._scores = {}
+        self.last_diagnostics = {}
         self._latest_image = None
         self._after_sample = None
 
@@ -89,6 +90,14 @@ class FocusCheckService(QObject):
         self._position = position
         self._start_position = position
         self._scores = {}
+        self.last_diagnostics = {
+            "starting_focus_position": int(position),
+            "current_sharpness": None,
+            "near_sharpness": None,
+            "far_sharpness": None,
+            "decision": "pending",
+            "reason": "Quick focus check in progress.",
+        }
         self._near_step_delta = None
         self._restoring = False
         self._restore_steps = 0
@@ -203,6 +212,25 @@ class FocusCheckService(QObject):
             near = self._scores.get("near", 0.0)
             far = self._scores.get("far", 0.0)
             needs_refocus = self.should_refocus(baseline, near, far)
+            reason = (
+                "One direction improved by at least 20% while the opposite "
+                "direction became less sharp."
+                if needs_refocus
+                else (
+                    "Insufficient image detail for a reliable measurement."
+                    if baseline < self.MIN_SHARPNESS
+                    else "No direction showed the required 20% improvement "
+                    "with a decrease in the opposite direction."
+                )
+            )
+            self.last_diagnostics = {
+                "starting_focus_position": int(self._start_position),
+                "current_sharpness": round(float(baseline), 4),
+                "near_sharpness": round(float(near), 4),
+                "far_sharpness": round(float(far), 4),
+                "decision": "run_full_autofocus" if needs_refocus else "skip",
+                "reason": reason,
+            }
             if needs_refocus:
                 self._finish(
                     True,
