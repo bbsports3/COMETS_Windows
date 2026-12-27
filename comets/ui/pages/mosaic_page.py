@@ -717,6 +717,7 @@ class MosaicPage(QWidget):
                 item.get("focus_action") in (
                     "initial_full_autofocus",
                     "quick_check_triggered_full_autofocus",
+                    "autofocus_incomplete",
                 )
                 for item in tile_records
             )
@@ -736,11 +737,32 @@ class MosaicPage(QWidget):
                 item.get("focus_action") == "disabled"
                 for item in tile_records
             )
+            unavailable = sum(
+                item.get("focus_action") in (
+                    "quick_check_unavailable",
+                    "initial_autofocus_unavailable",
+                    "quick_check_refocus_unavailable",
+                )
+                for item in tile_records
+            )
+            start_position = (
+                tile_records[0].get("focus_check", {}).get(
+                    "starting_focus_position"
+                )
+                if tile_records else None
+            )
+            end_position = self.telescope.latest_focus_position
+            position_summary = (
+                f"Focus position: {start_position} → {end_position}"
+                if start_position is not None and end_position is not None
+                else "Focus position: unavailable"
+            )
             self.status.setText(
                 f"MOSAIC CAPTURE COMPLETE! {len(self.mosaic.tiles)} tiles saved.\n"
                 f"Full autofocus runs: {autofocus_runs} | Skipped: {skipped} | "
                 f"Inconclusive: {inconclusive} | Reused: {reused} | "
-                f"Disabled: {disabled}\n"
+                f"Unavailable: {unavailable} | Disabled: {disabled}\n"
+                f"{position_summary}\n"
                 "Click STITCH MOSAIC to create your panorama."
             )
             self.new_button.setEnabled(True)
