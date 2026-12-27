@@ -586,7 +586,14 @@ class MosaicService:
     def write_manifest(self, complete=False) -> None:
         self.save_manifest(complete=complete)
 
-    def record_captured_tile(self, path, tile_index: int, focus_position=None, focus_action=None) -> None:
+    def record_captured_tile(
+        self,
+        path,
+        tile_index: int,
+        focus_position=None,
+        focus_action=None,
+        focus_diagnostics=None,
+    ) -> None:
         columns, rows = self.grid_size
 
         if columns <= 0 or rows <= 0 or not 0 <= tile_index < len(self.tiles):
@@ -609,6 +616,7 @@ class MosaicService:
                 int(focus_position) if focus_position is not None else None
             ),
             "focus_action": focus_action or "not_recorded",
+            "focus_check": dict(focus_diagnostics or {}),
         }
 
         self.captured_tiles = [
