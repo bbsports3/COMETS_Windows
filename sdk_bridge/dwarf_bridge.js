@@ -245,6 +245,36 @@ async function handleCommand(command) {
         await queueCameraOperation("manual_focus_stop", async () => {
             await dwarf.focus.stopManualContinuous();
         });
+    } else if (command.action === "camera_read_parameters") {
+        await queueCameraOperation("read_parameters", async () => {
+            await ensureTeleCameraReady();
+
+            const gainMode = await dwarf.cameraTele.getGainMode();
+            const gain = await dwarf.cameraTele.getGain();
+            const exposureMode = await dwarf.cameraTele.getExposureMode();
+            const exposure = await dwarf.cameraTele.getExposure();
+            const allParams = await dwarf.cameraTele.getAllParams();
+
+            const params = allParams?.allParams ?? allParams?.all_params ?? [];
+            const filterParam = Array.isArray(params)
+                ? params.find(item => Number(item?.id) === 13)
+                : null;
+
+            const readValue = result => {
+                const value = result?.value ?? result?.index ?? null;
+                const number = Number(value);
+                return value !== null && Number.isFinite(number) ? number : null;
+            };
+
+            report("camera_parameters", {
+                gainMode: readValue(gainMode),
+                gain: readValue(gain),
+                exposureMode: readValue(exposureMode),
+                exposure: readValue(exposure),
+                filterValue: filterParam ? readValue(filterParam) : null,
+                filterParam: filterParam ?? null
+            });
+        });
     } else if (command.action === "camera_set_filter") {
         const value = FILTER_VALUES[command.filter];
         if (value === undefined) {
