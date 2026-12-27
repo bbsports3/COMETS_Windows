@@ -18,7 +18,7 @@ class FocusCheckService(QObject):
     POSITION_TIMEOUT_MS = 3000
     FRAME_TIMEOUT_MS = 3000
     STEP_INTERVAL_MS = 100
-    SHARPNESS_IMPROVEMENT = 0.20
+    SHARPNESS_IMPROVEMENT = 0.12
     MIN_SHARPNESS = 0.05
 
     def __init__(self, telescope, camera, parent=None):
@@ -61,7 +61,7 @@ class FocusCheckService(QObject):
 
         A genuine focus shift should produce a directional response around the
         current position: one probe gets sharper and the other gets softer.
-        Requiring a 20% gain in the improving direction helps reject noise.
+        Requiring a 12% gain in the improving direction helps reject noise.
         """
         if baseline < cls.MIN_SHARPNESS:
             return False
@@ -213,7 +213,7 @@ class FocusCheckService(QObject):
             far = self._scores.get("far", 0.0)
             needs_refocus = self.should_refocus(baseline, near, far)
             reason = (
-                "One direction improved by at least 20% while the opposite "
+                "One direction improved by at least 12% while the opposite "
                 "direction became less sharp."
                 if needs_refocus
                 else (
