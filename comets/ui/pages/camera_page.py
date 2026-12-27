@@ -513,6 +513,7 @@ class CameraPage(QWidget):
         )
         self.settings.camera_configured = True
         save_settings(self.settings)
+        self._camera_command_error = None
         self.operation_status.setText(
             "Applying filter, gain, and manual shutter speed..."
         )
@@ -527,7 +528,13 @@ class CameraPage(QWidget):
             )
 
     def _on_camera_command_result(self, action: str, success: bool, message: str):
-        self.operation_status.setText(message)
+        # Apply queues filter, gain, and exposure separately. Keep the first
+        # failure visible instead of allowing a later success to hide it.
+        if not success:
+            self._camera_command_error = f"{action}: {message}"
+            self.operation_status.setText(self._camera_command_error)
+        elif not getattr(self, "_camera_command_error", None):
+            self.operation_status.setText(message)
         if action == "read_parameters":
             self.read_camera_button.setEnabled(
                 self._connected() and not self.autofocus.is_running
