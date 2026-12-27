@@ -38,6 +38,7 @@ class MainWindow(QMainWindow):
         self._closing = False
         self._shutdown_complete = False
         self._camera_preferences_applied = False
+        self._camera_readback_pending = False
 
         self.setWindowTitle("DWARF MINI COMETS")
         self.resize(1180, 760)
