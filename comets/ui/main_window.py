@@ -477,12 +477,14 @@ class MainWindow(QMainWindow):
         self._camera_preferences_applied = True
         camera_page = self.pages["camera"]
         if success:
-            # Keep the proven startup AE workaround, but do not overwrite
-            # the Mini's filter or gain with COMETS' previously saved values.
-            camera_page.apply_startup_auto_exposure()
+            camera_page.operation_status.setText(
+                "Mini settings read. Startup left all camera settings unchanged."
+            )
         else:
-            # Preserve the existing initialization path if readback is unavailable.
-            camera_page.apply_saved_settings()
+            camera_page.operation_status.setText(
+                "Could not read Mini settings. Startup left camera settings unchanged; "
+                "use READ CURRENT MINI SETTINGS to retry."
+            )
 
     def closeEvent(self, event):
         if self._shutdown_complete:
