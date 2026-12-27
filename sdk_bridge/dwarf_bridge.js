@@ -251,20 +251,16 @@ async function handleCommand(command) {
 
             let stage = "bulk camera parameters";
             try {
-                // Individual GET_GAIN_MODE / GET_GAIN commands time out on this Mini.
-                // Use the SDK's single bulk-read command instead; this does not alter settings.
-                const allParams = await dwarf.cameraTele.getAllParams();
+                // Diagnostic only: test the wide-camera bulk-read command (12027).
+                // This is read-only and does not alter either camera's settings.
+                const allParams = await dwarf.cameraWide.getAllParams();
                 const params = allParams?.allParams ?? allParams?.all_params ?? [];
-                console.log("[CAMERA_PARAMS_RAW] " + JSON.stringify({
+                console.log("[WIDE_CAMERA_PARAMS_RAW] " + JSON.stringify({
                     code: allParams?.code ?? null,
                     allParams: params
                 }));
-                report("camera_parameters", {
-                    gainMode: null,
-                    gain: null,
-                    exposureMode: null,
-                    exposure: null,
-                    filterValue: null,
+                report("wide_camera_parameters", {
+                    code: allParams?.code ?? null,
                     rawParams: params
                 });
             } catch (error) {
