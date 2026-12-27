@@ -341,6 +341,7 @@ class TelescopeService(QObject):
         try:
             message = json.loads(line)
         except json.JSONDecodeError:
+            print(line, flush=True)
             self.log_message.emit(line)
             return
 
@@ -445,6 +446,7 @@ class TelescopeService(QObject):
         message = data.decode("utf-8", errors="replace").strip()
 
         if message:
+            print(message, flush=True)
             self.log_message.emit(message)
 
     def _on_process_error(self, error) -> None:
