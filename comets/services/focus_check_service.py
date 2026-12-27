@@ -319,6 +319,23 @@ class FocusCheckService(QObject):
         self._timer.start(self.POSITION_TIMEOUT_MS)
 
     def _finish(self, needs_refocus: bool, message: str) -> None:
+        if self.last_diagnostics.get("decision") == "pending":
+            self.last_diagnostics.update({
+                "current_sharpness": (
+                    round(float(self._scores["baseline"]), 4)
+                    if "baseline" in self._scores else None
+                ),
+                "near_sharpness": (
+                    round(float(self._scores["near"]), 4)
+                    if "near" in self._scores else None
+                ),
+                "far_sharpness": (
+                    round(float(self._scores["far"]), 4)
+                    if "far" in self._scores else None
+                ),
+                "decision": "inconclusive",
+                "reason": message,
+            })
         self._timer.stop()
         self._pace_timer.stop()
         self._running = False
