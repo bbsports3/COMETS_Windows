@@ -324,6 +324,8 @@ class TrackingPage(QWidget):
         self._motor_timer.timeout.connect(self._repeat_motor_command)
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(6, 4, 6, 4)
+        layout.setSpacing(5)
 
         title = QLabel("TRACKING")
         title.setObjectName("PageTitle")
@@ -341,8 +343,8 @@ class TrackingPage(QWidget):
         for zoom in (1, 2, 4):
             button = QPushButton(f"{zoom}×")
             button.setCheckable(True)
-            button.setMinimumHeight(42)
-            button.setMinimumWidth(64)
+            button.setMinimumHeight(34)
+            button.setMinimumWidth(56)
             button.clicked.connect(
                 lambda checked=False, factor=zoom: self.set_wide_zoom(factor)
             )
@@ -354,8 +356,10 @@ class TrackingPage(QWidget):
         layout.addLayout(zoom_row)
 
         self.video_container = QWidget()
-        self.video_container.setMinimumHeight(360)
-        self.video_container.setMinimumWidth(480)
+        # Let the live image use the space left after controls; never force
+        # the page taller than the available window and cause overlap.
+        self.video_container.setMinimumHeight(0)
+        self.video_container.setMinimumWidth(0)
 
         video_layout = QGridLayout(self.video_container)
         video_layout.setContentsMargins(0, 0, 0, 0)
@@ -365,8 +369,8 @@ class TrackingPage(QWidget):
             "WIDE CAMERA\n\nPress START LIVE to connect"
         )
         self.view.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.view.setMinimumHeight(360)
-        self.view.setMinimumWidth(480)
+        self.view.setMinimumHeight(0)
+        self.view.setMinimumWidth(0)
         self.view.setObjectName("VideoPlaceholder")
         self.view.setScaledContents(False)
         self.view.clicked.connect(self.select_target_at_display_position)
@@ -400,11 +404,11 @@ class TrackingPage(QWidget):
         content_row.addWidget(self.video_container, 1)
 
         control_panel = QWidget()
-        control_panel.setMinimumWidth(190)
-        control_panel.setMaximumWidth(220)
+        control_panel.setMinimumWidth(180)
+        control_panel.setMaximumWidth(200)
         control_layout = QVBoxLayout(control_panel)
-        control_layout.setContentsMargins(8, 8, 8, 8)
-        control_layout.setSpacing(10)
+        control_layout.setContentsMargins(4, 4, 4, 4)
+        control_layout.setSpacing(6)
 
         joystick_label = QLabel("TELESCOPE MOVEMENT")
         joystick_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -437,26 +441,26 @@ class TrackingPage(QWidget):
         row = QHBoxLayout()
 
         self.start_button = QPushButton("START LIVE")
-        self.start_button.setMinimumHeight(52)
+        self.start_button.setMinimumHeight(38)
         self.start_button.setObjectName("ActionButton")
         self.start_button.clicked.connect(self.start_camera)
         row.addWidget(self.start_button)
 
         self.stop_button = QPushButton("STOP CAMERA")
-        self.stop_button.setMinimumHeight(52)
+        self.stop_button.setMinimumHeight(38)
         self.stop_button.clicked.connect(self.stop_camera)
         self.stop_button.setEnabled(False)
         row.addWidget(self.stop_button)
 
         self.select_button = QPushButton("SELECT TARGET")
-        self.select_button.setMinimumHeight(52)
+        self.select_button.setMinimumHeight(38)
         self.select_button.setObjectName("ActionButton")
         self.select_button.setEnabled(False)
         self.select_button.clicked.connect(self._on_select_remove_target)
         row.addWidget(self.select_button)
 
         self.auto_button = QPushButton("AUTO CENTER")
-        self.auto_button.setMinimumHeight(52)
+        self.auto_button.setMinimumHeight(38)
         self.auto_button.setObjectName("ActionButton")
         self.auto_button.setEnabled(False)
         self.auto_button.clicked.connect(self._toggle_auto_center)
@@ -472,11 +476,11 @@ class TrackingPage(QWidget):
         self.record_source = QComboBox()
         self.record_source.addItems(["BOTH", "WIDE", "NARROW"])
         self.record_source.setCurrentText("BOTH")
-        self.record_source.setMinimumHeight(42)
+        self.record_source.setMinimumHeight(34)
         recording_row.addWidget(self.record_source)
 
         self.record_button = QPushButton("RECORD")
-        self.record_button.setMinimumHeight(48)
+        self.record_button.setMinimumHeight(36)
         self.record_button.setObjectName("ActionButton")
         self.record_button.setEnabled(False)
         self.record_button.clicked.connect(self._toggle_recording)
