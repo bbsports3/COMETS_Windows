@@ -17,6 +17,7 @@ class TelescopeService(QObject):
     photo_captured = Signal(str)
     photo_capture_failed = Signal(str)
     camera_command_result = Signal(str, bool, str)
+    camera_parameters_changed = Signal(object)
     focus_position_changed = Signal(int)
 
     DIRECTIONS = {
@@ -254,6 +255,11 @@ class TelescopeService(QObject):
             return False
         return self._send_command({"action": "camera_focus_stop"})
 
+    def read_camera_parameters(self) -> bool:
+        if not self.is_connected():
+            return False
+        return self._send_command({"action": "camera_read_parameters"})
+
     def set_camera_filter(self, camera_filter: str) -> bool:
         if camera_filter not in ("astro", "duo-band") or not self.is_connected():
             return False
@@ -399,6 +405,9 @@ class TelescopeService(QObject):
             if isinstance(position, int) and not isinstance(position, bool):
                 self._latest_focus_position = position
                 self.focus_position_changed.emit(position)
+
+        elif event == "camera_parameters":
+            self.camera_parameters_changed.emit(message)
 
         elif event == "camera_command_result":
             self.camera_command_result.emit(
