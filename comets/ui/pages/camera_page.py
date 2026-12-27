@@ -526,8 +526,20 @@ class CameraPage(QWidget):
                 "One or more camera settings could not be sent. Check the connection."
             )
 
+    def apply_startup_auto_exposure(self) -> bool:
+        """Keep the startup exposure workaround without changing filter or gain."""
+        if not self._connected():
+            return False
+        sent = self.telescope.set_camera_auto_exposure()
+        self.operation_status.setText(
+            "Mini settings loaded. Initializing automatic exposure..."
+            if sent
+            else "Mini settings loaded, but automatic exposure initialization failed."
+        )
+        return sent
+
     def apply_saved_settings(self) -> bool:
-        """Initialize the telephoto preview with auto exposure on connection."""
+        """Fallback initialization when Mini settings cannot be read."""
         if not self._connected():
             return False
 
