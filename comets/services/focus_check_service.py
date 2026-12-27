@@ -219,7 +219,7 @@ class FocusCheckService(QObject):
                 else (
                     "Insufficient image detail for a reliable measurement."
                     if baseline < self.MIN_SHARPNESS
-                    else "No direction showed the required 20% improvement "
+                    else "No direction showed the required 12% improvement "
                     "with a decrease in the opposite direction."
                 )
             )
@@ -234,7 +234,7 @@ class FocusCheckService(QObject):
             if needs_refocus:
                 self._finish(
                     True,
-                    "A neighboring position is at least 20% sharper and clearly "
+                    "A neighboring position is at least 12% sharper and clearly "
                     "outperforms the opposite probe; running full autofocus.",
                 )
             elif baseline < self.MIN_SHARPNESS:
