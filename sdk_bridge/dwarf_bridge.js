@@ -84,7 +84,7 @@ async function fetchTeleCameraParameters() {
 function parseShutterMilliseconds(name) {
     if (typeof name !== "string") return null;
     const shutter = name.trim();
-    const fraction = shutter.match(/^(\\d+(?:\\.\\d+)?)\\s*\\/\\s*(\\d+(?:\\.\\d+)?)$/);
+    const fraction = shutter.match(/^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/);
     const seconds = fraction
         ? Number(fraction[1]) / Number(fraction[2])
         : Number(shutter);
