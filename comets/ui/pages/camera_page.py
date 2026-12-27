@@ -162,6 +162,16 @@ class CameraPage(QWidget):
         )
         params_layout.addWidget(self.exposure_spin, 2, 1)
 
+        self.read_camera_button = QPushButton("READ CURRENT MINI SETTINGS")
+        self.read_camera_button.setMinimumHeight(44)
+        self.read_camera_button.clicked.connect(self._read_camera_parameters)
+        params_layout.addWidget(self.read_camera_button, 4, 0, 1, 2)
+
+        self.readback_status = QLabel("Device readback: not yet requested.")
+        self.readback_status.setWordWrap(True)
+        self.readback_status.setObjectName("Subtitle")
+        params_layout.addWidget(self.readback_status, 5, 0, 1, 2)
+
         self.auto_exposure_button = QPushButton("AUTO EXPOSURE")
         self.auto_exposure_button.setMinimumHeight(48)
         self.auto_exposure_button.clicked.connect(self._auto_exposure)
@@ -280,6 +290,7 @@ class CameraPage(QWidget):
 
         self.telescope.status_changed.connect(self._on_connection_status)
         self.telescope.camera_command_result.connect(self._on_camera_command_result)
+        self.telescope.camera_parameters_changed.connect(self._on_camera_parameters)
         self.telescope.focus_position_changed.connect(self._on_focus_position)
         self.autofocus.status_changed.connect(self._on_autofocus_status)
         self.autofocus.finished.connect(self._on_autofocus_finished)
@@ -342,6 +353,7 @@ class CameraPage(QWidget):
         self.gain_spin.setEnabled(connected and not running)
         self.exposure_spin.setEnabled(connected and not running)
         self.auto_exposure_button.setEnabled(connected and not running)
+        self.read_camera_button.setEnabled(connected and not running)
         self.autofocus_button.setEnabled(connected)
         self.autofocus_button.setText(
             "CANCEL AUTOFOCUS" if running else "AUTOFOCUS"
@@ -377,6 +389,53 @@ class CameraPage(QWidget):
 
     def _on_focus_position(self, position: int):
         self.focus_position.setText(f"Focus position: {position:,}")
+
+    def _read_camera_parameters(self):
+        if not self._connected():
+            return
+        self.read_camera_button.setEnabled(False)
+        self.readback_status.setText("Reading current settings from the DWARF Mini...")
+        if not self.telescope.read_camera_parameters():
+            self.read_camera_button.setEnabled(True)
+            self.readback_status.setText("Could not request camera settings. Check the connection.")
+
+    def _on_camera_parameters(self, parameters):
+        filter_value = parameters.get("filterValue")
+        if filter_value == 1:
+            self.filter_combo.setCurrentIndex(self.filter_combo.findData("astro"))
+            filter_text = "Astro"
+        elif filter_value == 2:
+            self.filter_combo.setCurrentIndex(self.filter_combo.findData("duo-band"))
+            filter_text = "Duo-Band"
+        elif filter_value is None:
+            filter_text = "Unavailable"
+        else:
+            filter_text = f"Unknown ({filter_value})"
+
+        gain = parameters.get("gain")
+        if isinstance(gain, (int, float)) and 0 <= gain <= 240:
+            self.gain_spin.setValue(int(round(gain)))
+            gain_text = str(int(round(gain)))
+        else:
+            gain_text = f"Unavailable ({gain})"
+
+        exposure = parameters.get("exposure")
+        if isinstance(exposure, (int, float)) and exposure > 0:
+            self.exposure_spin.setValue(max(0.001, min(90.0, float(exposure) / 1000.0)))
+            exposure_text = f"{float(exposure) / 1000.0:.3f} s"
+        else:
+            exposure_text = f"Unavailable ({exposure})"
+
+        gain_mode = parameters.get("gainMode")
+        exposure_mode = parameters.get("exposureMode")
+        gain_mode_text = "Auto" if gain_mode == 0 else "Manual" if gain_mode == 1 else f"Unknown ({gain_mode})"
+        exposure_mode_text = "Auto" if exposure_mode == 0 else "Manual" if exposure_mode == 1 else f"Unknown ({exposure_mode})"
+
+        self.readback_status.setText(
+            f"Read from Mini — Filter: {filter_text} | Gain: {gain_text} ({gain_mode_text}) | "
+            f"Exposure: {exposure_text} ({exposure_mode_text})"
+        )
+        self.read_camera_button.setEnabled(self._connected() and not self.autofocus.is_running)
 
     def _auto_exposure(self):
         if not self._connected():
