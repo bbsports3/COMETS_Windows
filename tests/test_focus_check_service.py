@@ -9,12 +9,12 @@ class FocusCheckDecisionTests(unittest.TestCase):
             FocusCheckService.should_refocus(100.0, 106.0, 94.0)
         )
 
-    def test_requires_twenty_percent_improvement(self):
+    def test_requires_twelve_percent_improvement(self):
         self.assertFalse(
-            FocusCheckService.should_refocus(100.0, 119.0, 95.0)
+            FocusCheckService.should_refocus(100.0, 111.0, 95.0)
         )
         self.assertTrue(
-            FocusCheckService.should_refocus(100.0, 121.0, 95.0)
+            FocusCheckService.should_refocus(100.0, 113.0, 95.0)
         )
 
     def test_requests_full_autofocus_when_near_improves_and_far_worsens(self):
@@ -42,9 +42,9 @@ class FocusCheckDecisionTests(unittest.TestCase):
             FocusCheckService.should_refocus(100.0, 95.0, 90.0)
         )
 
-    def test_rejects_small_improvement_even_when_opposite_direction_worsens(self):
+    def test_rejects_improvement_below_twelve_percent_even_when_opposite_direction_worsens(self):
         self.assertFalse(
-            FocusCheckService.should_refocus(100.0, 119.0, 95.0)
+            FocusCheckService.should_refocus(100.0, 111.0, 95.0)
         )
 
     def test_ignores_neighbor_samples_without_enough_detail(self):
