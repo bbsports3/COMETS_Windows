@@ -382,7 +382,7 @@ async function main() {
         reconnectDelay: 1000,
         maxReconnectDelay: 10000,
         requestTimeout: 10000,
-        logLevel: "warn"
+        logLevel: "info"
     });
     await dwarf.connect();
     report("connected", { host, connected: dwarf.connected });
