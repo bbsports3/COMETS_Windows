@@ -246,12 +246,71 @@ async function handleCommand(command) {
             await dwarf.focus.stopManualContinuous();
         });
     } else if (command.action === "camera_read_parameters") {
-        // Getter and bulk-read commands tested so far do not receive responses
-        // from Mini firmware 1.1.5.19. Keep this action non-invasive while
-        // notification-based parameter discovery is in progress.
-        report("camera_parameters_unavailable", {
-            message: "Mini firmware did not respond to the tested camera parameter read commands."
-        });
+        // Read-only local HTTP catalog. This does not switch shooting modes
+        // or write camera settings. The Mini may require its camera session
+        // to be initialized before it returns current values.
+        try {
+            const response = await fetch(
+                `http://${host}:8082/shootingMode/getParamAndSetting`,
+                {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ modeId: 2 }),
+                    signal: AbortSignal.timeout(5000)
+                }
+            );
+            if (!response.ok) {
+                throw new Error(`Mini settings endpoint returned HTTP ${response.status}.`);
+            }
+            const payload = await response.json();
+            if (payload?.code !== 0 || !payload?.data) {
+                throw new Error("Mini did not return camera settings for Astro mode.");
+            }
+            const tele = (payload.data.cameraParams || []).find(
+                camera => Number(camera.cameraId) === 0
+            );
+            if (!tele) {
+                throw new Error("Mini response did not include telephoto camera settings.");
+            }
+
+            const general = Object.fromEntries(
+                (tele.generalParams || []).map(param => [param.name, param.currentValue])
+            );
+            const special = tele.specialParams || {};
+            const exp = special.exp || {};
+            const gain = special.gain || {};
+            const exposureIndex = exp.currentValue;
+            const exposureName = (exp.values || []).find(
+                item => Number(item.value) === Number(exposureIndex)
+            )?.name ?? null;
+
+            let exposureMs = null;
+            if (typeof exposureName === "string") {
+                const shutter = exposureName.trim();
+                const fraction = shutter.match(/^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/);
+                const seconds = fraction
+                    ? Number(fraction[1]) / Number(fraction[2])
+                    : Number(shutter);
+                if (Number.isFinite(seconds) && seconds > 0) {
+                    exposureMs = Math.round(seconds * 1000);
+                }
+            }
+
+            report("camera_parameters", {
+                filterValue: general.filterType ?? null,
+                gain: Number.isFinite(Number(gain.currentValue)) ? Number(gain.currentValue) : null,
+                exposure: exposureMs,
+                exposureName,
+                gainMode: gain.currentMode ?? null,
+                exposureMode: exp.currentMode ?? null
+            });
+        } catch (error) {
+            report("camera_command_result", {
+                action: "read_parameters",
+                success: false,
+                message: error?.message || String(error)
+            });
+        }
     } else if (command.action === "camera_set_filter") {
         const value = FILTER_VALUES[command.filter];
         if (value === undefined) {
