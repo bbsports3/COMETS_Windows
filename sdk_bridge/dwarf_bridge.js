@@ -58,6 +58,46 @@ async function ensureTeleCameraReady() {
     }
 }
 
+async function fetchTeleCameraParameters() {
+    const response = await fetch(`http://${host}:8082/shootingMode/getParamAndSetting`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ modeId: 2 }),
+        signal: AbortSignal.timeout(5000)
+    });
+    if (!response.ok) {
+        throw new Error(`Mini settings endpoint returned HTTP ${response.status}.`);
+    }
+    const payload = await response.json();
+    if (payload?.code !== 0 || !payload?.data) {
+        throw new Error("Mini did not return camera settings for Astro mode.");
+    }
+    const tele = (payload.data.cameraParams || []).find(
+        camera => Number(camera.cameraId) === 0
+    );
+    if (!tele) {
+        throw new Error("Mini response did not include telephoto camera settings.");
+    }
+    return tele;
+}
+
+function parseShutterMilliseconds(name) {
+    if (typeof name !== "string") return null;
+    const shutter = name.trim();
+    const fraction = shutter.match(/^(\\d+(?:\\.\\d+)?)\\s*\\/\\s*(\\d+(?:\\.\\d+)?)$/);
+    const seconds = fraction
+        ? Number(fraction[1]) / Number(fraction[2])
+        : Number(shutter);
+    return Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : null;
+}
+
+function findParameterIndex(parameter, matchesValue) {
+    const values = Array.isArray(parameter?.values) ? parameter.values : [];
+    const match = values.find(item => matchesValue(item));
+    const index = Number(match?.value);
+    return Number.isInteger(index) && index >= 0 ? index : null;
+}
+
 async function cameraOperation(action, operation) {
     try {
         await operation();
@@ -341,10 +381,19 @@ async function handleCommand(command) {
         }
         await queueCameraOperation("gain", async () => {
             await ensureTeleCameraReady();
-            await dwarf.cameraTele.setGain(value);
-            // Keep exposure under manual control after changing gain.
-            // The SDK protocol uses mode 0 for Auto and mode 1 for Manual.
-            await dwarf.cameraTele.setExposureMode(1);
+            const tele = await fetchTeleCameraParameters();
+            const gain = tele.specialParams?.gain;
+            const index = findParameterIndex(gain, item => {
+                const label = Number(String(item?.name ?? "").trim());
+                return Number.isFinite(label) && label === value;
+            });
+            if (index === null) {
+                throw new Error(`Mini did not provide a gain index for gain ${value}.`);
+            }
+            // The SDK's convenience setter sends { value }, but ReqSetGain
+            // defines this field as "index". Send the protocol field explicitly.
+            await dwarf.sendCommand(Command.CAMERA_TELE_SET_GAIN_MODE, { mode: 1 });
+            await dwarf.sendCommand(Command.CAMERA_TELE_SET_GAIN, { index });
         });
     } else if (command.action === "camera_set_exposure") {
         const value = Number(command.value);
@@ -358,8 +407,18 @@ async function handleCommand(command) {
         }
         await queueCameraOperation("exposure", async () => {
             await ensureTeleCameraReady();
-            await dwarf.cameraTele.setExposureMode(1);
-            await dwarf.cameraTele.setExposure(value);
+            const tele = await fetchTeleCameraParameters();
+            const exposure = tele.specialParams?.exp;
+            const index = findParameterIndex(exposure, item => {
+                const shutterMs = parseShutterMilliseconds(item?.name);
+                return shutterMs !== null && shutterMs === value;
+            });
+            if (index === null) {
+                throw new Error(`Mini does not offer the requested shutter speed (${value} ms).`);
+            }
+            // ReqSetExp also expects "index", not the SDK helper's "value".
+            await dwarf.sendCommand(Command.CAMERA_TELE_SET_EXP_MODE, { mode: 1 });
+            await dwarf.sendCommand(Command.CAMERA_TELE_SET_EXP, { index });
         });
     } else if (command.action === "camera_auto_exposure") {
         await queueCameraOperation("auto_exposure", async () => {
