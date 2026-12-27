@@ -337,6 +337,7 @@ class CameraPage(QWidget):
             self._tele_image = None
             self.preview.setPixmap(QPixmap())
             self.preview.setText("TELEPHOTO CAMERA\n\nConnect to the DWARF Mini to start preview.")
+            self.readback_status.setText("Device readback: connect to the Mini to read settings.")
         self.connection_status.setText(
             "DWARF Mini connected. Camera controls are ready."
             if connected
@@ -552,3 +553,11 @@ class CameraPage(QWidget):
 
     def _on_camera_command_result(self, action: str, success: bool, message: str):
         self.operation_status.setText(message)
+        if action == "read_parameters":
+            self.read_camera_button.setEnabled(
+                self._connected() and not self.autofocus.is_running
+            )
+            if not success:
+                self.readback_status.setText(
+                    f"Could not read camera settings: {message}"
+                )
