@@ -246,26 +246,11 @@ async function handleCommand(command) {
             await dwarf.focus.stopManualContinuous();
         });
     } else if (command.action === "camera_read_parameters") {
-        await queueCameraOperation("read_parameters", async () => {
-            await ensureTeleCameraReady();
-
-            let stage = "bulk camera parameters";
-            try {
-                // Diagnostic only: test the wide-camera bulk-read command (12027).
-                // This is read-only and does not alter either camera's settings.
-                const allParams = await dwarf.cameraWide.getAllParams();
-                const params = allParams?.allParams ?? allParams?.all_params ?? [];
-                console.log("[WIDE_CAMERA_PARAMS_RAW] " + JSON.stringify({
-                    code: allParams?.code ?? null,
-                    allParams: params
-                }));
-                report("wide_camera_parameters", {
-                    code: allParams?.code ?? null,
-                    rawParams: params
-                });
-            } catch (error) {
-                throw new Error(`Failed while reading ${stage}: ${error?.message || String(error)}`);
-            }
+        // Getter and bulk-read commands tested so far do not receive responses
+        // from Mini firmware 1.1.5.19. Keep this action non-invasive while
+        // notification-based parameter discovery is in progress.
+        report("camera_parameters_unavailable", {
+            message: "Mini firmware did not respond to the tested camera parameter read commands."
         });
     } else if (command.action === "camera_set_filter") {
         const value = FILTER_VALUES[command.filter];
