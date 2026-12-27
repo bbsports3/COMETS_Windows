@@ -249,10 +249,11 @@ async function handleCommand(command) {
         await queueCameraOperation("read_parameters", async () => {
             await ensureTeleCameraReady();
 
-            let stage = "gain mode";
+            let stage = "gain";
             try {
-                const gainMode = await dwarf.cameraTele.getGainMode();
-                stage = "gain";
+                // CAMERA_TELE_GET_GAIN_MODE (10012) times out on DWARF Mini.
+                // Skip this unsupported read so the remaining settings can be tested.
+                const gainMode = null;
                 const gain = await dwarf.cameraTele.getGain();
                 stage = "exposure mode";
                 const exposureMode = await dwarf.cameraTele.getExposureMode();
