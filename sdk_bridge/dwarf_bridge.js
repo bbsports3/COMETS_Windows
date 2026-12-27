@@ -388,7 +388,15 @@ async function handleCommand(command) {
                 return Number.isFinite(label) && label === value;
             });
             if (index === null) {
-                throw new Error(`Mini did not provide a gain index for gain ${value}.`);
+                const available = Array.isArray(gain?.values)
+                    ? gain.values.map(item => ({
+                        name: item?.name ?? null,
+                        value: item?.value ?? null
+                    }))
+                    : [];
+                throw new Error(
+                    `Mini did not provide a gain index for gain ${value}. Gain catalog: ${JSON.stringify(available)}`
+                );
             }
             // The SDK's convenience setter sends { value }, but ReqSetGain
             // defines this field as "index". Send the protocol field explicitly.
