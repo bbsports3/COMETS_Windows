@@ -246,10 +246,11 @@ async function handleCommand(command) {
             await dwarf.focus.stopManualContinuous();
         });
     } else if (command.action === "camera_read_parameters") {
-        // Read-only local HTTP catalog. This does not switch shooting modes
-        // or write camera settings. The Mini may require its camera session
-        // to be initialized before it returns current values.
+        // Read-only local HTTP catalog. Open the tele camera first, as the
+        // Mini only returns current settings after its camera session is active.
+        // Opening the camera does not change filter, gain, or exposure settings.
         try {
+            await ensureTeleCameraReady();
             const response = await fetch(
                 `http://${host}:8082/shootingMode/getParamAndSetting`,
                 {
