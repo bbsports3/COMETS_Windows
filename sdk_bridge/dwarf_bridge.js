@@ -249,37 +249,23 @@ async function handleCommand(command) {
         await queueCameraOperation("read_parameters", async () => {
             await ensureTeleCameraReady();
 
-            let stage = "gain";
+            let stage = "bulk camera parameters";
             try {
-                // CAMERA_TELE_GET_GAIN_MODE (10012) times out on DWARF Mini.
-                // Skip this unsupported read so the remaining settings can be tested.
-                const gainMode = null;
-                const gain = await dwarf.cameraTele.getGain();
-                stage = "exposure mode";
-                const exposureMode = await dwarf.cameraTele.getExposureMode();
-                stage = "exposure";
-                const exposure = await dwarf.cameraTele.getExposure();
-                stage = "filter parameters";
+                // Individual GET_GAIN_MODE / GET_GAIN commands time out on this Mini.
+                // Use the SDK's single bulk-read command instead; this does not alter settings.
                 const allParams = await dwarf.cameraTele.getAllParams();
-
                 const params = allParams?.allParams ?? allParams?.all_params ?? [];
-                const filterParam = Array.isArray(params)
-                    ? params.find(item => Number(item?.id) === 13)
-                    : null;
-
-                const readValue = result => {
-                    const value = result?.value ?? result?.index ?? null;
-                    const number = Number(value);
-                    return value !== null && Number.isFinite(number) ? number : null;
-                };
-
+                console.log("[CAMERA_PARAMS_RAW] " + JSON.stringify({
+                    code: allParams?.code ?? null,
+                    allParams: params
+                }));
                 report("camera_parameters", {
-                    gainMode: readValue(gainMode),
-                    gain: readValue(gain),
-                    exposureMode: readValue(exposureMode),
-                    exposure: readValue(exposure),
-                    filterValue: filterParam ? readValue(filterParam) : null,
-                    filterParam: filterParam ?? null
+                    gainMode: null,
+                    gain: null,
+                    exposureMode: null,
+                    exposure: null,
+                    filterValue: null,
+                    rawParams: params
                 });
             } catch (error) {
                 throw new Error(`Failed while reading ${stage}: ${error?.message || String(error)}`);
