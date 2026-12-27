@@ -332,9 +332,7 @@ class MainWindow(QMainWindow):
         current = self.services.telescope.status()
 
         if current.state == ConnectionState.CONNECTED:
-            self.pages["home"].set_connection_message(
-                "DWARF Mini is already connected."
-            )
+            self.disconnect_from_dwarf()
             return
 
         if current.state == ConnectionState.CONNECTING:
@@ -405,6 +403,20 @@ class MainWindow(QMainWindow):
             )
             self.pages["home"].connect_button.setEnabled(True)
 
+    def disconnect_from_dwarf(self):
+        """Stop live camera/tracking activity and disconnect the telescope SDK."""
+        self._mosaic_auto_start_pending = False
+        self._mosaic_pending_connection = None
+
+        self.pages["tracking"].stop_camera()
+        self.services.camera.request_stop()
+
+        self.pages["home"].set_connection_state("connecting")
+        self.pages["home"].set_connection_message(
+            "Disconnecting from DWARF Mini..."
+        )
+        self.services.telescope.disconnect()
+
     def on_telescope_status(self, status):
         self.status_strip.set_connection_status(status)
 
@@ -417,13 +429,12 @@ class MainWindow(QMainWindow):
         self.pages["home"].set_connection_message(
             status.message
         )
-
-        if status.state in (
-            ConnectionState.CONNECTED,
-            ConnectionState.ERROR,
-            ConnectionState.OFFLINE,
-        ):
-            self.pages["home"].connect_button.setEnabled(True)
+        if status.state == ConnectionState.CONNECTED:
+            self.pages["home"].set_connection_state("connected")
+        elif status.state == ConnectionState.CONNECTING:
+            self.pages["home"].set_connection_state("connecting")
+        else:
+            self.pages["home"].set_connection_state("offline")
 
         if self._mosaic_auto_start_pending:
             if status.state == ConnectionState.CONNECTED:

@@ -182,9 +182,17 @@ class CameraStreamWorkerTests(unittest.TestCase):
         with patch(
             "comets.services.camera_service.cv2.VideoCapture",
             return_value=capture,
-        ):
+        ) as video_capture:
             statuses = self.run_until_retry_stops(worker)
 
+        video_capture.assert_called_once_with(
+            "rtsp://camera",
+            cv2.CAP_FFMPEG,
+            [
+                cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 3000,
+                cv2.CAP_PROP_READ_TIMEOUT_MSEC, 1000,
+            ],
+        )
         capture.release.assert_called_once_with()
         self.assertIn(
             "Wide camera unavailable. Retrying...",

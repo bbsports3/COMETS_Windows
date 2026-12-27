@@ -67,6 +67,30 @@ class CameraCommandTests(unittest.TestCase):
         self.assertFalse(self.service.set_camera_gain(241))
         self.mock_send.assert_not_called()
 
+    def test_exposure_range_is_validated_and_forwarded_in_milliseconds(self):
+        self.assertTrue(self.service.set_camera_exposure(166))
+        self.mock_send.assert_called_with({
+            "action": "camera_set_exposure",
+            "value": 166,
+        })
+        self.mock_send.reset_mock()
+        self.assertTrue(self.service.set_camera_exposure(90000))
+        self.mock_send.assert_called_with({
+            "action": "camera_set_exposure",
+            "value": 90000,
+        })
+        self.mock_send.reset_mock()
+        self.assertFalse(self.service.set_camera_exposure(0))
+        self.assertFalse(self.service.set_camera_exposure(90001))
+        self.assertFalse(self.service.set_camera_exposure(True))
+        self.mock_send.assert_not_called()
+
+    def test_auto_exposure_command_is_forwarded(self):
+        self.assertTrue(self.service.set_camera_auto_exposure())
+        self.mock_send.assert_called_with({
+            "action": "camera_auto_exposure",
+        })
+
 
 if __name__ == "__main__":
     unittest.main()

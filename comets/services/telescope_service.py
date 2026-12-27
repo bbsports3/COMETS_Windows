@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import json
@@ -45,6 +44,9 @@ class TelescopeService(QObject):
         self._stdout_buffer = ""
         self._motor_direction: str | None = None
         self._latest_focus_position: int | None = None
+        self._motion_revision = 0
+        self._autofocus_reference_position: int | None = None
+        self._autofocus_reference_revision: int | None = None
 
         self._project_root = Path(__file__).resolve().parents[2]
         self._bridge_script = (
@@ -94,6 +96,9 @@ class TelescopeService(QObject):
 
         self._host = host
         self._latest_focus_position = None
+        self._motion_revision = 0
+        self._autofocus_reference_position = None
+        self._autofocus_reference_revision = None
         self._stopping = False
         self._stdout_buffer = ""
         self._motor_direction = None
@@ -145,6 +150,23 @@ class TelescopeService(QObject):
     def latest_focus_position(self) -> int | None:
         return self._latest_focus_position
 
+    def record_autofocus_reference(self) -> None:
+        """Remember the successful focus and telescope-motion state."""
+        if self._latest_focus_position is None:
+            self._autofocus_reference_position = None
+            self._autofocus_reference_revision = None
+            return
+        self._autofocus_reference_position = self._latest_focus_position
+        self._autofocus_reference_revision = self._motion_revision
+
+    def has_unchanged_autofocus_reference(self) -> bool:
+        """True only if focus and pointing have not moved since full autofocus."""
+        return (
+            self._autofocus_reference_position is not None
+            and self._autofocus_reference_revision == self._motion_revision
+            and self._latest_focus_position == self._autofocus_reference_position
+        )
+
     def move(
         self,
         direction: str,
@@ -181,6 +203,7 @@ class TelescopeService(QObject):
             return False
 
         self._motor_direction = direction
+        self._motion_revision += 1
         return True
 
     def stop_motor(self) -> bool:
@@ -209,16 +232,22 @@ class TelescopeService(QObject):
             "action": "capture_photo",
             "outputDir": folder,
         })
-    
+
     def camera_focus_start(self, direction: int) -> bool:
         if direction not in (0, 1) or not self.is_connected():
             return False
-        return self._send_command({"action": "camera_focus_start", "direction": direction})
+        sent = self._send_command({"action": "camera_focus_start", "direction": direction})
+        if sent:
+            self._motion_revision += 1
+        return sent
 
     def camera_focus_step(self, direction: int) -> bool:
         if direction not in (0, 1) or not self.is_connected():
             return False
-        return self._send_command({"action": "camera_focus_step", "direction": direction})
+        sent = self._send_command({"action": "camera_focus_step", "direction": direction})
+        if sent:
+            self._motion_revision += 1
+        return sent
 
     def camera_focus_stop(self) -> bool:
         if not self.is_connected():
@@ -236,6 +265,24 @@ class TelescopeService(QObject):
         if not self.is_connected():
             return False
         return self._send_command({"action": "camera_set_gain", "value": value})
+
+    def set_camera_exposure(self, value_ms: int) -> bool:
+        if (
+            isinstance(value_ms, bool)
+            or not isinstance(value_ms, int)
+            or not 1 <= value_ms <= 90000
+            or not self.is_connected()
+        ):
+            return False
+        return self._send_command({
+            "action": "camera_set_exposure",
+            "value": value_ms,
+        })
+
+    def set_camera_auto_exposure(self) -> bool:
+        if not self.is_connected():
+            return False
+        return self._send_command({"action": "camera_auto_exposure"})
 
     def _send_command(self, command: dict) -> bool:
         if self._process.state() != QProcess.ProcessState.Running:
@@ -293,7 +340,20 @@ class TelescopeService(QObject):
 
         event = message.get("event")
 
-        if event == "connecting":
+        if event == "tele_camera_ready":
+            success = message.get("success") is True
+            detail = message.get("message")
+            if success:
+                output = "TELEPHOTO SDK INITIALIZATION: SUCCESS"
+            else:
+                output = (
+                    "TELEPHOTO SDK INITIALIZATION: FAILED"
+                    + (f" — {detail}" if detail else "")
+                )
+            print(output, flush=True)
+            self.log_message.emit(output)
+
+        elif event == "connecting":
             self._set_status(
                 ConnectionState.CONNECTING,
                 f"Connecting to DWARF Mini at {message.get('host', self._host)}...",
@@ -333,7 +393,7 @@ class TelescopeService(QObject):
 
         elif event == "motor_stopped":
             self.motor_status_changed.emit("stopped")
-            
+
         elif event == "focus_position":
             position = message.get("position")
             if isinstance(position, int) and not isinstance(position, bool):

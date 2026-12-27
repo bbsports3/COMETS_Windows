@@ -57,6 +57,18 @@ class AutofocusMetricTests(unittest.TestCase):
     def test_null_image_is_rejected(self):
         self.assertEqual(focus_sharpness(QImage()), 0.0)
 
+    def test_single_sharp_region_does_not_dominate_scene_focus_score(self):
+        image = np.zeros((120, 160), dtype=np.uint8)
+        pattern = (np.indices((24, 32)).sum(axis=0) % 2 * 255).astype(np.uint8)
+        image[24:48, 32:64] = pattern
+        score = focus_sharpness(self._image(image))
+        self.assertLess(score, 1.0)
+
+    def test_detail_across_scene_produces_positive_focus_score(self):
+        pattern = (np.indices((120, 160)).sum(axis=0) % 2 * 255).astype(np.uint8)
+        score = focus_sharpness(self._image(pattern))
+        self.assertGreater(score, 1.0)
+
 
 class AutofocusSearchTests(unittest.TestCase):
     @classmethod
@@ -89,8 +101,47 @@ class AutofocusSearchTests(unittest.TestCase):
         self.assertEqual(service._start_position, 226)
         self.assertEqual(service._best_position, 226)
 
-    def test_coarse_sampling_uses_eight_focus_steps_per_measurement(self):
-        self.assertEqual(self.service.STEPS_PER_SAMPLE, 8)
+    def test_coarse_sampling_uses_twenty_focus_steps_per_measurement(self):
+        self.assertEqual(self.service.STEPS_PER_SAMPLE, 20)
+
+    def test_starting_at_near_limit_zero_begins_with_far_sweep(self):
+        service = self.service
+        service._running = False
+        self.telescope.position = 0
+
+        self.assertTrue(service.start())
+        self.assertEqual(service._direction, service.FAR)
+        self.assertEqual(service._position, 0)
+        self.assertEqual(self.telescope.commands, [])
+
+    def test_far_step_infers_near_position_delta_for_return(self):
+        service = self.service
+        service._phase = "step_wait"
+        service._position = 0
+        service._position_before_step = 0
+        service._last_command_direction = service.FAR
+
+        service._on_focus_position(1)
+
+        self.assertEqual(service._near_position_delta, -1)
+
+    def test_near_limit_timeout_reverses_without_returning_to_start(self):
+        service = self.service
+        service._phase = "step_wait"
+        service._position = 0
+        service._position_before_step = 0
+        service._last_command_direction = service.NEAR
+        service._direction = service.NEAR
+        service._start_position = 10
+        service._near_position_delta = -1
+        service._steps_this_direction = 10
+
+        service._on_timeout()
+
+        self.assertFalse(service._returning)
+        self.assertEqual(service._direction, service.FAR)
+        self.assertEqual(service._phase, "step_wait")
+        self.assertEqual(self.telescope.commands[-1], service.FAR)
 
     def test_near_position_direction_is_inferred_and_used_for_return(self):
         service = self.service
@@ -109,45 +160,110 @@ class AutofocusSearchTests(unittest.TestCase):
         service._send_next_step()
         self.assertEqual(self.telescope.commands[-1], service.FAR)
 
-    def test_near_sweep_runs_to_limit_before_returning_to_start(self):
+    def test_far_limit_requires_two_consecutive_missing_position_updates(self):
         service = self.service
-        service._phase = "settling"
-        service._position = 180
-        service._start_position = 100
-        service._best_position = 140
-        service._best_score = 100.0
-        service._direction = service.NEAR
-        service._steps_total = 80
-        service._steps_this_direction = service.MAX_STEPS_PER_DIRECTION
-        service._near_position_delta = 1
-
-        with patch("comets.services.autofocus_service.focus_sharpness", return_value=70.0):
-            service._evaluate_image()
-
-        self.assertTrue(service._returning)
-        self.assertEqual(service._return_target, 100)
-        self.assertEqual(service._after_return, "start")
-        self.assertEqual(self.telescope.commands, [service.FAR])
-
-    def test_far_sweep_runs_to_limit_before_fine_refinement(self):
-        service = self.service
-        service._phase = "settling"
-        service._position = 20
-        service._start_position = 100
-        service._best_position = 140
+        service._phase = "step_wait"
+        service._position = 999
+        service._position_before_step = 998
+        service._last_command_direction = service.FAR
+        service._best_position = 275
         service._best_score = 100.0
         service._direction = service.FAR
-        service._steps_total = 160
-        service._steps_this_direction = service.MAX_STEPS_PER_DIRECTION
-        service._near_position_delta = 1
+        service._near_position_delta = -1
 
-        with patch("comets.services.autofocus_service.focus_sharpness", return_value=70.0):
-            service._evaluate_image()
+        service._on_timeout()
+
+        self.assertEqual(service._far_limit_timeouts, 1)
+        self.assertFalse(service._returning)
+        self.assertEqual(self.telescope.commands[-1], service.FAR)
+
+        service._phase = "step_wait"
+        service._position_before_step = 999
+        service._last_command_direction = service.FAR
+        service._on_timeout()
 
         self.assertTrue(service._returning)
-        self.assertEqual(service._return_target, 140)
+        self.assertEqual(service._return_target, 275)
         self.assertEqual(service._after_return, "fine")
-        self.assertEqual(self.telescope.commands, [service.NEAR])
+
+    def test_fine_prep_is_clamped_to_available_near_travel(self):
+        service = self.service
+        service._best_position = 3
+        service._near_position_delta = -1
+
+        service._begin_fine_scan()
+
+        self.assertEqual(service._fine_prep_remaining, 3)
+        self.assertTrue(service._fine_prep_active)
+
+    def test_near_search_reverses_after_three_declines_before_peak_confirmation(self):
+        service = self.service
+        service._phase = "settling"
+        service._position = 120
+        service._position_before_step = 120
+        service._near_position_delta = -1
+        service._direction = service.NEAR
+        service._start_score = 100.0
+        service._best_score = 120.0
+        service._best_position = 90
+        service._declines = service.STOP_AFTER_DECLINES - 1
+
+        with patch("comets.services.autofocus_service.focus_sharpness", return_value=100.0):
+            service._evaluate_image()
+
+        self.assertFalse(service._returning)
+        self.assertEqual(service._direction, service.FAR)
+        self.assertEqual(service._peak_confirmation_remaining, None)
+        self.assertEqual(self.telescope.commands[-1], service.FAR)
+
+    def test_coarse_search_reverses_if_near_side_never_beats_baseline(self):
+        service = self.service
+        service._phase = "settling"
+        service._position = 76
+        service._near_position_delta = -1
+        service._direction = service.NEAR
+        service._start_score = 100.0
+        service._best_score = 100.0
+        service._best_position = 100
+        service._declines = service.STOP_AFTER_DECLINES - 1
+
+        with patch("comets.services.autofocus_service.focus_sharpness", return_value=80.0):
+            service._evaluate_image()
+
+        self.assertFalse(service._returning)
+        self.assertEqual(service._direction, service.FAR)
+        self.assertEqual(self.telescope.commands[-1], service.FAR)
+
+    def test_far_search_does_not_stop_at_starting_position_without_a_real_peak(self):
+        service = self.service
+        service._phase = "settling"
+        service._position = 80
+        service._near_position_delta = -1
+        service._direction = service.FAR
+        service._start_score = 100.0
+        service._best_score = 100.0
+        service._best_position = 10
+        service._declines = service.STOP_AFTER_DECLINES - 1
+
+        with patch("comets.services.autofocus_service.focus_sharpness", return_value=80.0):
+            service._evaluate_image()
+
+        self.assertFalse(service._returning)
+        self.assertEqual(service._direction, service.FAR)
+        self.assertEqual(service._phase, "step_wait")
+        self.assertEqual(self.telescope.commands[-1], service.FAR)
+
+    def test_successful_autofocus_records_shared_telescope_reference(self):
+        self.telescope.reference_recorded = False
+        self.telescope.record_autofocus_reference = lambda: setattr(
+            self.telescope, "reference_recorded", True
+        )
+        self.service._best_position = 100
+        self.service._best_score = 123.4
+
+        self.service._finish_success()
+
+        self.assertTrue(self.telescope.reference_recorded)
 
     def test_fine_scan_keeps_the_sharpest_position_and_finishes_there(self):
         service = self.service

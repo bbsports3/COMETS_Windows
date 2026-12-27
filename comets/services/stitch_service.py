@@ -52,9 +52,8 @@ class StitchService:
 
     @staticmethod
     def _register_pair(image_a, image_b, direction):
-        gray_a = cv2.cvtColor(image_a, cv2.COLOR_BGR2GRAY)
-        gray_b = cv2.cvtColor(image_b, cv2.COLOR_BGR2GRAY)
-
+        """Register adjacent tiles, prioritizing their expected overlap bands."""
+        h, w = image_a.shape[:2]
         orb = cv2.ORB_create(
             nfeatures=8000,
             scaleFactor=1.2,
@@ -62,83 +61,133 @@ class StitchService:
             edgeThreshold=19,
             fastThreshold=5,
         )
-        key_a, des_a = orb.detectAndCompute(gray_a, None)
-        key_b, des_b = orb.detectAndCompute(gray_b, None)
-
-        if des_a is None or des_b is None or len(key_a) < 12 or len(key_b) < 12:
-            raise RuntimeError("Not enough visual features in adjacent tiles")
-
         matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
-        pairs = matcher.knnMatch(des_a, des_b, k=2)
-        good = [
-            m for pair in pairs if len(pair) == 2
-            for m, n in [pair] if m.distance < 0.75 * n.distance
-        ]
 
-        if len(good) < 10:
-            raise RuntimeError(f"Only {len(good)} reliable feature matches")
+        # Try several plausible overlap widths. The capture target is about
+        # 45%, but small framing and motion differences can change the actual
+        # overlap. A full-frame attempt remains the final fallback.
+        attempts = []
+        for fraction in (0.35, 0.45, 0.55, 0.65, 0.75):
+            if direction == "horizontal":
+                extent = max(32, int(round(w * fraction)))
+                crop_a = image_a[:, w - extent:w]
+                crop_b = image_b[:, 0:extent]
+                offset_a = (w - extent, 0)
+                offset_b = (0, 0)
+            else:
+                extent = max(32, int(round(h * fraction)))
+                crop_a = image_a[h - extent:h, :]
+                crop_b = image_b[0:extent, :]
+                offset_a = (0, h - extent)
+                offset_b = (0, 0)
+            attempts.append((fraction, crop_a, crop_b, offset_a, offset_b))
 
-        pts_a = np.float32([key_a[m.queryIdx].pt for m in good])
-        pts_b = np.float32([key_b[m.trainIdx].pt for m in good])
+        attempts.append((None, image_a, image_b, (0, 0), (0, 0)))
 
-        affine, inliers = cv2.estimateAffinePartial2D(
-            pts_b,
-            pts_a,
-            method=cv2.RANSAC,
-            ransacReprojThreshold=3.5,
-            maxIters=6000,
-            confidence=0.997,
-            refineIters=20,
-        )
+        valid = []
+        failures = []
 
-        if affine is None or inliers is None:
-            raise RuntimeError("RANSAC could not establish a stable match")
+        for fraction, region_a, region_b, offset_a, offset_b in attempts:
+            try:
+                gray_a = cv2.cvtColor(region_a, cv2.COLOR_BGR2GRAY)
+                gray_b = cv2.cvtColor(region_b, cv2.COLOR_BGR2GRAY)
+                key_a, des_a = orb.detectAndCompute(gray_a, None)
+                key_b, des_b = orb.detectAndCompute(gray_b, None)
 
-        keep = inliers.ravel().astype(bool)
-        inlier_count = int(np.count_nonzero(keep))
+                if (
+                    des_a is None or des_b is None
+                    or len(key_a) < 12 or len(key_b) < 12
+                ):
+                    raise RuntimeError("Not enough visual features in overlap")
 
-        if inlier_count < 50:
-            raise RuntimeError(f"Weak neighbor link: {inlier_count} inliers")
+                pairs = matcher.knnMatch(des_a, des_b, k=2)
+                good = [
+                    m for pair in pairs if len(pair) == 2
+                    for m, n in [pair] if m.distance < 0.75 * n.distance
+                ]
+                if len(good) < 10:
+                    raise RuntimeError(
+                        f"Only {len(good)} candidate feature matches"
+                    )
 
-        a, b = float(affine[0, 0]), float(affine[1, 0])
-        rotation = abs(math.degrees(math.atan2(b, a)))
-        scale = math.hypot(a, b)
+                pts_a = np.float32([
+                    (key_a[m.queryIdx].pt[0] + offset_a[0],
+                     key_a[m.queryIdx].pt[1] + offset_a[1])
+                    for m in good
+                ])
+                pts_b = np.float32([
+                    (key_b[m.trainIdx].pt[0] + offset_b[0],
+                     key_b[m.trainIdx].pt[1] + offset_b[1])
+                    for m in good
+                ])
 
-        if rotation > 1.5 or abs(scale - 1.0) > 0.025:
-            raise RuntimeError(
-                f"Transform rejected: rotation {rotation:.2f}, scale {scale:.3f}"
-            )
-
-        delta = pts_a[keep] - pts_b[keep]
-        dx, dy = np.median(delta, axis=0)
-        residual = np.linalg.norm(delta - np.array([dx, dy]), axis=1)
-        tight = residual < 5.0
-
-        if int(np.count_nonzero(tight)) >= 10:
-            dx, dy = np.median(delta[tight], axis=0)
-            inlier_count = int(np.count_nonzero(tight))
-
-        h, w = image_a.shape[:2]
-        min_fraction = 0.15 if inlier_count >= 500 else 0.22
-
-        if direction == "horizontal":
-            if not (
-                min_fraction * w <= dx <= 0.98 * w
-                and abs(dy) < 0.30 * h
-            ):
-                raise RuntimeError(
-                    f"Horizontal offset implausible: {dx:.0f}, {dy:.0f}"
+                affine, inliers = cv2.estimateAffinePartial2D(
+                    pts_b,
+                    pts_a,
+                    method=cv2.RANSAC,
+                    ransacReprojThreshold=3.5,
+                    maxIters=6000,
+                    confidence=0.997,
+                    refineIters=20,
                 )
-        else:
-            if not (
-                min_fraction * h <= dy <= 0.98 * h
-                and abs(dx) < 0.30 * w
-            ):
-                raise RuntimeError(
-                    f"Vertical offset implausible: {dx:.0f}, {dy:.0f}"
-                )
+                if affine is None or inliers is None:
+                    raise RuntimeError("RANSAC could not establish a stable match")
 
-        return float(dx), float(dy), inlier_count
+                keep = inliers.ravel().astype(bool)
+                inlier_count = int(np.count_nonzero(keep))
+                if inlier_count < 50:
+                    raise RuntimeError(f"Weak neighbor link: {inlier_count} inliers")
+
+                a, b = float(affine[0, 0]), float(affine[1, 0])
+                rotation = abs(math.degrees(math.atan2(b, a)))
+                scale = math.hypot(a, b)
+                if rotation > 1.5 or abs(scale - 1.0) > 0.025:
+                    raise RuntimeError(
+                        f"Transform rejected: rotation {rotation:.2f}, "
+                        f"scale {scale:.3f}"
+                    )
+
+                delta = pts_a[keep] - pts_b[keep]
+                dx, dy = np.median(delta, axis=0)
+                residual = np.linalg.norm(
+                    delta - np.array([dx, dy]), axis=1
+                )
+                tight = residual < 5.0
+                tight_count = int(np.count_nonzero(tight))
+                if tight_count >= 10:
+                    dx, dy = np.median(delta[tight], axis=0)
+                    inlier_count = tight_count
+
+                min_fraction = 0.15 if inlier_count >= 500 else 0.22
+                if direction == "horizontal":
+                    plausible = (
+                        min_fraction * w <= dx <= 0.98 * w
+                        and abs(dy) < 0.30 * h
+                    )
+                else:
+                    plausible = (
+                        min_fraction * h <= dy <= 0.98 * h
+                        and abs(dx) < 0.30 * w
+                    )
+                if not plausible:
+                    raise RuntimeError(
+                        f"{direction.title()} offset implausible: "
+                        f"{dx:.0f}, {dy:.0f}"
+                    )
+
+                valid.append((
+                    inlier_count, float(dx), float(dy), fraction
+                ))
+            except Exception as exc:
+                failures.append(str(exc))
+
+        if not valid:
+            detail = failures[-1] if failures else "No registration attempts"
+            raise RuntimeError(detail)
+
+        # Prefer the attempt with the most geometrically consistent matches.
+        count, dx, dy, fraction = max(valid, key=lambda item: item[0])
+        return dx, dy, count
 
     @staticmethod
     def _pairwise_log_gains(image_a, image_b, origin_a, origin_b):

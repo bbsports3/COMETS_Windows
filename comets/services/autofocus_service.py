@@ -7,30 +7,45 @@ from PySide6.QtGui import QImage
 
 
 def focus_sharpness(image: QImage) -> float:
-    """Return a contrast-based sharpness score for the central telephoto image."""
+    """Measure scene-wide detail while reducing domination by one foreground object."""
     if image is None or image.isNull():
         return 0.0
 
     gray = image.convertToFormat(QImage.Format.Format_Grayscale8)
     width = gray.width()
     height = gray.height()
-    if width < 32 or height < 32:
+    if width < 48 or height < 48:
         return 0.0
 
     stride = gray.bytesPerLine()
     pixels = np.frombuffer(bytes(gray.constBits()), dtype=np.uint8)
     pixels = pixels.reshape(height, stride)[:, :width]
 
-    # Ignore the outer image edge, where overlays, vignetting, and stream
-    # artifacts are most likely to distort the focus measurement.
-    x0, x1 = int(width * 0.20), int(width * 0.80)
-    y0, y1 = int(height * 0.20), int(height * 0.80)
+    # Ignore edge artifacts, then score a 3x3 grid independently. Taking the
+    # median makes one very sharp foreground object less influential than
+    # detail distributed across the broader scene (for example, the background).
+    x0, x1 = int(width * 0.15), int(width * 0.85)
+    y0, y1 = int(height * 0.15), int(height * 0.85)
     roi = pixels[y0:y1, x0:x1]
     if roi.size == 0:
         return 0.0
 
-    return float(cv2.Laplacian(roi, cv2.CV_64F).var())
+    region_scores = []
+    for row in range(3):
+        for column in range(3):
+            xa = int(column * roi.shape[1] / 3)
+            xb = int((column + 1) * roi.shape[1] / 3)
+            ya = int(row * roi.shape[0] / 3)
+            yb = int((row + 1) * roi.shape[0] / 3)
+            region = roi[ya:yb, xa:xb]
+            if region.shape[0] >= 8 and region.shape[1] >= 8:
+                region_scores.append(
+                    float(cv2.Laplacian(region, cv2.CV_64F).var())
+                )
 
+    if not region_scores:
+        return 0.0
+    return float(np.median(region_scores))
 
 class AutofocusService(QObject):
     """Bounded, cancellable contrast autofocus using discrete focus steps."""
@@ -41,17 +56,21 @@ class AutofocusService(QObject):
 
     NEAR = 1
     FAR = 0
-    STEPS_PER_SAMPLE = 8
+    STEPS_PER_SAMPLE = 20
     FINE_SCAN_STEPS = 12
-    MAX_STEPS_PER_DIRECTION = 80
-    MAX_TOTAL_STEPS = 400
+    # Search the complete focus travel instead of limiting each direction
+    # to an arbitrary number of commands. The total remains hard-bounded.
+    MAX_STEPS_PER_DIRECTION = 1600
+    MAX_TOTAL_STEPS = 1600
     MAX_RETURN_STEPS = 160
     FRAME_SETTLE_COUNT = 2
     POSITION_TIMEOUT_MS = 3000
     FRAME_TIMEOUT_MS = 3000
-    STEP_INTERVAL_MS = 100
+    STEP_INTERVAL_MS = 50
     SHARPNESS_IMPROVEMENT = 0.01
     SHARPNESS_DECLINE = 0.015
+    STOP_AFTER_DECLINES = 3
+    PEAK_CONFIRMATION_SAMPLES = 4
     MIN_SHARPNESS = 0.05
 
     def __init__(self, telescope, camera, parent=None):
@@ -64,7 +83,9 @@ class AutofocusService(QObject):
         self._position = None
         self._best_position = None
         self._best_score = 0.0
+        self._start_score = 0.0
         self._declines = 0
+        self._peak_confirmation_remaining = None
         self._steps_total = 0
         self._steps_this_direction = 0
         self._batch_remaining = 0
@@ -81,6 +102,7 @@ class AutofocusService(QObject):
         self._after_return = None
         self._fine_prep_remaining = 0
         self._fine_prep_active = False
+        self._far_limit_timeouts = 0
 
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -107,12 +129,17 @@ class AutofocusService(QObject):
         self._running = True
         self.running_changed.emit(True)
         self._phase = "baseline" if position is not None else "initializing"
-        self._direction = self.NEAR
+        # Focus position 0 is the Mini's NEAR travel limit. Starting a
+        # NEAR sweep there cannot produce a position update, so search FAR
+        # first instead of timing out before autofocus has actually moved.
+        self._direction = self.FAR if position is not None and position <= 0 else self.NEAR
         self._position = position
         self._start_position = position
         self._best_position = position
         self._best_score = 0.0
+        self._start_score = 0.0
         self._declines = 0
+        self._peak_confirmation_remaining = None
         self._steps_total = 0
         self._steps_this_direction = 0
         self._returning = False
@@ -175,11 +202,16 @@ class AutofocusService(QObject):
         self._timer.stop()
         self._position = position
         self._steps_total += 1
+        self._far_limit_timeouts = 0
 
-        if self._position_before_step is not None and self._last_command_direction == self.NEAR:
+        if self._position_before_step is not None:
             delta = position - previous_position
             if delta:
-                self._near_position_delta = delta
+                # Store the position change produced by a NEAR step. If the
+                # first observed movement is FAR, invert it to infer NEAR.
+                self._near_position_delta = (
+                    delta if self._last_command_direction == self.NEAR else -delta
+                )
 
         if self._returning:
             if self._position == self._return_target:
@@ -234,6 +266,7 @@ class AutofocusService(QObject):
 
         if self._phase == "baseline":
             self._best_score = score
+            self._start_score = score
             self._best_position = self._position
             self._begin_batch()
             return
@@ -249,24 +282,67 @@ class AutofocusService(QObject):
                 self._pace_timer.start(self.STEP_INTERVAL_MS)
             return
 
-        if score > self._best_score * (1.0 + self.SHARPNESS_IMPROVEMENT):
+        # A few declining samples can be a noisy local peak. Confirm a
+        # provisional peak with a short, bounded FAR look-ahead rather than
+        # sweeping the entire mechanical range. If a better score appears,
+        # keep it and restart the confirmation window.
+        improved = score > self._best_score
+        if improved:
             self._best_score = score
             self._best_position = self._position
-            self._declines = 0
-        elif score < self._best_score * (1.0 - self.SHARPNESS_DECLINE):
-            self._declines += 1
-        else:
-            self._declines = 0
+            if self._peak_confirmation_remaining is not None:
+                self._peak_confirmation_remaining = self.PEAK_CONFIRMATION_SAMPLES
 
-        # Complete both bounded directional sweeps regardless of intermediate
-        # score declines. A focus peak may lie on either side of the start.
-        if self._steps_this_direction >= self.MAX_STEPS_PER_DIRECTION:
-            if self._direction == self.NEAR:
-                self.status_changed.emit("NEAR sweep complete; returning to the starting position…")
-                self._begin_return(self._start_position, "start")
-            else:
-                self.status_changed.emit("FAR sweep complete; returning to the best coarse position…")
+        if self._peak_confirmation_remaining is not None:
+            if not improved:
+                self._peak_confirmation_remaining -= 1
+            self.status_changed.emit(
+                f"Focus sample at {self._position:,}: sharpness {score:.1f}; "
+                f"best {self._best_score:.1f} at {self._best_position:,}; "
+                f"peak confirmation "
+                f"{self.PEAK_CONFIRMATION_SAMPLES - self._peak_confirmation_remaining}/"
+                f"{self.PEAK_CONFIRMATION_SAMPLES}."
+            )
+            if self._peak_confirmation_remaining <= 0:
+                self.status_changed.emit(
+                    f"Focus peak confirmed near {self._best_position:,}; "
+                    "returning for fine focus…"
+                )
                 self._begin_return(self._best_position, "fine")
+                return
+        else:
+            if score < self._best_score * (1.0 - self.SHARPNESS_DECLINE):
+                self._declines += 1
+            else:
+                self._declines = 0
+
+            self.status_changed.emit(
+                f"Focus sample at {self._position:,}: sharpness {score:.1f}; "
+                f"best {self._best_score:.1f} at {self._best_position:,}; "
+                f"declines {self._declines}/{self.STOP_AFTER_DECLINES}."
+            )
+
+            if self._declines >= self.STOP_AFTER_DECLINES:
+                if self._direction == self.NEAR:
+                    self._direction = self.FAR
+                    self._steps_this_direction = 0
+                    self._declines = 0
+                    self.status_changed.emit(
+                        "No sharper focus found on the NEAR side; reversing to search FAR…"
+                    )
+                    self._begin_batch()
+                    return
+
+                # Begin a 12-sample look-ahead (normally 96 focus positions).
+                # This is long enough to pass a nearby false peak without
+                # paying the cost of a full-range sweep.
+                self._peak_confirmation_remaining = self.PEAK_CONFIRMATION_SAMPLES
+
+        if self._steps_total >= self.MAX_TOTAL_STEPS:
+            self.status_changed.emit(
+                "Search safety limit reached; returning to the best focus position…"
+            )
+            self._begin_return(self._best_position, "fine")
             return
 
         self._begin_batch()
@@ -278,10 +354,7 @@ class AutofocusService(QObject):
             self.MAX_TOTAL_STEPS - self._steps_total,
         )
         if remaining <= 0:
-            if self._direction == self.NEAR:
-                self._begin_return(self._start_position, "start")
-            else:
-                self._begin_return(self._best_position, "fine")
+            self._begin_return(self._best_position, "fine")
             return
         self._batch_remaining = remaining
         self.status_changed.emit(
@@ -295,10 +368,23 @@ class AutofocusService(QObject):
         # position. Move six NEAR steps, then sample every position while
         # stepping twelve times FAR, centering the refinement around the peak.
         self._fine_scanning = False
-        self._fine_prep_remaining = self.FINE_SCAN_STEPS // 2
+        near_delta = abs(self._near_position_delta or 1)
+        near_travel_available = max(0, int(abs(self._best_position or 0) / near_delta))
+        self._fine_prep_remaining = min(
+            self.FINE_SCAN_STEPS // 2,
+            near_travel_available,
+        )
+        self._direction = self.NEAR
+        if self._fine_prep_remaining <= 0:
+            self._fine_scanning = True
+            self._fine_steps_remaining = self.FINE_SCAN_STEPS
+            self._phase = "settling"
+            self._frames_remaining = self.FRAME_SETTLE_COUNT
+            self._timer.start(self.FRAME_TIMEOUT_MS)
+            self.status_changed.emit("Fine focus: checking positions from the best measured point…")
+            return
         self._fine_prep_active = True
         self._phase = "fine_prep"
-        self._direction = self.NEAR
         self.status_changed.emit("Fine focus: moving to the near side of the best region…")
         self._send_next_step()
 
@@ -356,10 +442,16 @@ class AutofocusService(QObject):
             self._direction = self.FAR
             self._steps_this_direction = 0
             self._declines = 0
+            self._far_limit_timeouts = 0
             self.status_changed.emit("Starting FAR coarse sweep…")
             self._begin_batch()
         elif after == "fine":
-            self._begin_fine_scan()
+            # At the hard NEAR limit, the normal NEAR-then-FAR fine scan
+            # cannot run. Keep the best measured position instead.
+            if self._best_position is not None and self._best_position <= 0:
+                self._finish_success()
+            else:
+                self._begin_fine_scan()
         else:
             self._finish_success()
 
@@ -370,6 +462,44 @@ class AutofocusService(QObject):
         if not self._running:
             return
         if self._phase == "step_wait":
+            # The NEAR endpoint is explicitly observable as position zero.
+            # Reverse immediately there and sweep continuously through the
+            # remaining range; returning to the starting position would waste
+            # travel and could leave the actual focus peak undiscovered.
+            if (
+                not self._returning
+                and not self._fine_scanning
+                and self._last_command_direction == self.NEAR
+                and self._position is not None
+                and self._position <= 0
+                and self._near_position_delta is not None
+            ):
+                self._timer.stop()
+                self._direction = self.FAR
+                self._steps_this_direction = 0
+                self._declines = 0
+                self.status_changed.emit("NEAR focus limit reached; reversing and continuing the full-range search…")
+                self._begin_batch()
+                return
+
+            # FAR has no documented numeric endpoint. Require two consecutive
+            # no-position-update attempts before treating it as a travel limit;
+            # a single missed notification is more likely a transient delay.
+            if (
+                not self._returning
+                and not self._fine_scanning
+                and self._last_command_direction == self.FAR
+            ):
+                self._timer.stop()
+                self._far_limit_timeouts += 1
+                if self._far_limit_timeouts < 2:
+                    self.status_changed.emit("No FAR position update; checking the endpoint once more…")
+                    self._send_next_step()
+                    return
+                self.status_changed.emit("FAR focus limit reached; returning to the sharpest measured position…")
+                self._begin_return(self._best_position, "fine")
+                return
+
             self._finish(
                 "Autofocus stopped: the Mini did not report the focus-position change. "
                 "No further focus commands were sent."
@@ -381,6 +511,8 @@ class AutofocusService(QObject):
             )
 
     def _finish_success(self) -> None:
+        if hasattr(self.telescope, "record_autofocus_reference"):
+            self.telescope.record_autofocus_reference()
         self._finish(
             f"Autofocus complete. Best focus position: {self._best_position:,} "
             f"(sharpness {self._best_score:.1f})."

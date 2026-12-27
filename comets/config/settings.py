@@ -11,10 +11,13 @@ class AppSettings:
     active_network: str = "auto"
     camera_filter: str = "astro"
     camera_gain: int = 110
+    camera_exposure_ms: int = 166
+    camera_auto_exposure: bool = True
     camera_configured: bool = False
     tele_boresight_offset_x: int = 45
     tele_boresight_offset_y: int = 0
     target_selection_magnification_enabled: bool = False
+    mosaic_per_tile_autofocus_enabled: bool = False
 
 def load_settings(path: Path = SETTINGS_FILE) -> AppSettings:
     if not path.exists():

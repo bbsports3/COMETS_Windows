@@ -9,10 +9,12 @@ from PySide6.QtWidgets import (
     QPushButton,
     QComboBox,
     QSpinBox,
+    QDoubleSpinBox,
     QCheckBox,
     QGroupBox,
     QScrollArea,
     QSizePolicy,
+    QPlainTextEdit,
 )
 
 from comets.config.settings import AppSettings, save_settings
@@ -37,6 +39,7 @@ class CameraPage(QWidget):
         self.camera = camera
         self.autofocus = AutofocusService(telescope, camera, self)
         self._tele_image = None
+        self._autofocus_log_active = False
         self._focus_hold_direction = None
         self._focus_hold_timer = QTimer(self)
         self._focus_hold_timer.setSingleShot(True)
@@ -56,8 +59,8 @@ class CameraPage(QWidget):
         layout.addWidget(title)
 
         subtitle = QLabel(
-            "Configure the telephoto camera here. Your saved filter and gain "
-            "are reapplied when the DWARF Mini reconnects."
+            "COMETS reapplies your saved filter and gain when it connects. "
+            "Shutter speed is left unchanged for now."
         )
         subtitle.setWordWrap(True)
         subtitle.setObjectName("Subtitle")
@@ -122,6 +125,7 @@ class CameraPage(QWidget):
         self.autofocus_button.setEnabled(False)
         self.autofocus_button.clicked.connect(self._autofocus)
         focus_layout.addWidget(self.autofocus_button)
+
         layout.addWidget(focus_group)
 
         # Camera parameters are operational settings sent to the DWARF Mini.
@@ -146,6 +150,22 @@ class CameraPage(QWidget):
         self.gain_spin.setValue(max(0, min(240, int(self.settings.camera_gain))))
         self.gain_spin.setSuffix("")
         params_layout.addWidget(self.gain_spin, 1, 1)
+
+        params_layout.addWidget(QLabel("Shutter speed (seconds)"), 2, 0)
+        self.exposure_spin = QDoubleSpinBox()
+        self.exposure_spin.setRange(0.001, 90.0)
+        self.exposure_spin.setDecimals(3)
+        self.exposure_spin.setSingleStep(0.001)
+        self.exposure_spin.setSuffix(" s")
+        self.exposure_spin.setValue(
+            max(1, min(90000, int(self.settings.camera_exposure_ms))) / 1000.0
+        )
+        params_layout.addWidget(self.exposure_spin, 2, 1)
+
+        self.auto_exposure_button = QPushButton("AUTO EXPOSURE")
+        self.auto_exposure_button.setMinimumHeight(48)
+        self.auto_exposure_button.clicked.connect(self._auto_exposure)
+        params_layout.addWidget(self.auto_exposure_button, 3, 0, 1, 2)
         layout.addWidget(params_group)
 
         # Calibration offsets are local alignment settings, not camera commands.
@@ -201,6 +221,33 @@ class CameraPage(QWidget):
         tracking_layout.addWidget(tracking_hint)
         layout.addWidget(tracking_group)
 
+        # Mosaic capture preferences are independent of the camera Apply button.
+        mosaic_group = QGroupBox("MOSAIC SETTINGS")
+        mosaic_group.setStyleSheet(
+            "QGroupBox { font-size: 15px; font-weight: 700; }"
+        )
+        mosaic_layout = QVBoxLayout(mosaic_group)
+        self.mosaic_per_tile_autofocus_check = QCheckBox(
+            "Enable intelligent per-tile autofocus"
+        )
+        self.mosaic_per_tile_autofocus_check.setMinimumHeight(42)
+        self.mosaic_per_tile_autofocus_check.setChecked(
+            bool(self.settings.mosaic_per_tile_autofocus_enabled)
+        )
+        self.mosaic_per_tile_autofocus_check.toggled.connect(
+            self._save_mosaic_preference
+        )
+        mosaic_layout.addWidget(self.mosaic_per_tile_autofocus_check)
+        mosaic_hint = QLabel(
+            "COMETS fully autofocuses the first tile, then quickly checks "
+            "nearby focus positions on later tiles. Full autofocus runs again "
+            "only when the check finds a noticeably sharper position."
+        )
+        mosaic_hint.setWordWrap(True)
+        mosaic_hint.setObjectName("Subtitle")
+        mosaic_layout.addWidget(mosaic_hint)
+        layout.addWidget(mosaic_group)
+
         self.apply_button = QPushButton("APPLY & REMEMBER SETTINGS")
         self.apply_button.setObjectName("ActionButton")
         self.apply_button.setMinimumHeight(56)
@@ -214,10 +261,28 @@ class CameraPage(QWidget):
         self.operation_status.setWordWrap(True)
         layout.addWidget(self.operation_status)
 
+        # Keep diagnostics at the bottom; they are mainly for troubleshooting.
+        diagnostics_group = QGroupBox("AUTOFOCUS DIAGNOSTICS")
+        diagnostics_layout = QVBoxLayout(diagnostics_group)
+        self.autofocus_log = QPlainTextEdit()
+        self.autofocus_log.setReadOnly(True)
+        self.autofocus_log.setPlaceholderText(
+            "Autofocus measurements will appear here and remain available after the run."
+        )
+        self.autofocus_log.setMaximumBlockCount(500)
+        self.autofocus_log.setMinimumHeight(110)
+        self.autofocus_log.setMaximumHeight(180)
+        diagnostics_layout.addWidget(self.autofocus_log)
+        self.copy_autofocus_log_button = QPushButton("COPY AUTOFOCUS LOG")
+        self.copy_autofocus_log_button.clicked.connect(self._copy_autofocus_log)
+        diagnostics_layout.addWidget(self.copy_autofocus_log_button)
+        layout.addWidget(diagnostics_group)
+
         self.telescope.status_changed.connect(self._on_connection_status)
         self.telescope.camera_command_result.connect(self._on_camera_command_result)
         self.telescope.focus_position_changed.connect(self._on_focus_position)
-        self.autofocus.status_changed.connect(self.operation_status.setText)
+        self.autofocus.status_changed.connect(self._on_autofocus_status)
+        self.autofocus.finished.connect(self._on_autofocus_finished)
         self.autofocus.running_changed.connect(self._on_autofocus_running_changed)
         self.camera.tele_frame_ready.connect(self.show_tele_frame)
         self._on_connection_status(self.telescope.status())
@@ -275,6 +340,8 @@ class CameraPage(QWidget):
         self.apply_button.setEnabled(connected and not running)
         self.filter_combo.setEnabled(connected and not running)
         self.gain_spin.setEnabled(connected and not running)
+        self.exposure_spin.setEnabled(connected and not running)
+        self.auto_exposure_button.setEnabled(connected and not running)
         self.autofocus_button.setEnabled(connected)
         self.autofocus_button.setText(
             "CANCEL AUTOFOCUS" if running else "AUTOFOCUS"
@@ -311,13 +378,43 @@ class CameraPage(QWidget):
     def _on_focus_position(self, position: int):
         self.focus_position.setText(f"Focus position: {position:,}")
 
+    def _auto_exposure(self):
+        if not self._connected():
+            return
+        if self.telescope.set_camera_auto_exposure():
+            self.settings.camera_auto_exposure = True
+            self.settings.camera_configured = True
+            save_settings(self.settings)
+            self.operation_status.setText("Automatic exposure enabled.")
+        else:
+            self.operation_status.setText("Could not enable automatic exposure.")
+
     def _autofocus(self):
         if self.autofocus.is_running:
             self.autofocus.cancel()
             return
         if not self._connected():
             return
-        self.autofocus.start()
+        self.autofocus_log.clear()
+        self._autofocus_log_active = True
+        self.autofocus_log.appendPlainText("Autofocus run started.")
+        if not self.autofocus.start():
+            self._autofocus_log_active = False
+
+    def _on_autofocus_status(self, message: str):
+        self.operation_status.setText(message)
+        if self._autofocus_log_active:
+            self.autofocus_log.appendPlainText(message)
+
+    def _on_autofocus_finished(self, message: str):
+        if self._autofocus_log_active:
+            self.autofocus_log.appendPlainText(f"Run finished: {message}")
+        self._autofocus_log_active = False
+
+    def _copy_autofocus_log(self):
+        from PySide6.QtWidgets import QApplication
+        QApplication.clipboard().setText(self.autofocus_log.toPlainText())
+        self.operation_status.setText("Autofocus diagnostic log copied to clipboard.")
 
     def _save_tracking_preference(self, enabled: bool):
         self.settings.target_selection_magnification_enabled = bool(enabled)
@@ -329,38 +426,70 @@ class CameraPage(QWidget):
                 else "Target-selection magnification disabled."
             )
 
+    def _save_mosaic_preference(self, enabled: bool):
+        self.settings.mosaic_per_tile_autofocus_enabled = bool(enabled)
+        save_settings(self.settings)
+        if hasattr(self, "operation_status"):
+            self.operation_status.setText(
+                "Per-tile Mosaic autofocus enabled."
+                if enabled
+                else "Per-tile Mosaic autofocus disabled."
+            )
+
     def _apply_and_remember(self):
         if not self._connected():
             return
         self.settings.camera_filter = self.filter_combo.currentData()
         self.settings.camera_gain = self.gain_spin.value()
+        self.settings.camera_exposure_ms = round(self.exposure_spin.value() * 1000)
+        self.settings.camera_auto_exposure = False
         self.settings.tele_boresight_offset_x = self.boresight_x_spin.value()
         self.settings.tele_boresight_offset_y = self.boresight_y_spin.value()
         self.settings.target_selection_magnification_enabled = (
             self.target_selection_magnification_check.isChecked()
         )
+        self.settings.mosaic_per_tile_autofocus_enabled = (
+            self.mosaic_per_tile_autofocus_check.isChecked()
+        )
         self.settings.camera_configured = True
         save_settings(self.settings)
-        self.operation_status.setText("Saving boresight and applying filter and gain...")
+        self.operation_status.setText(
+            "Applying filter, gain, and manual shutter speed..."
+        )
         filter_sent = self.telescope.set_camera_filter(self.settings.camera_filter)
         gain_sent = self.telescope.set_camera_gain(self.settings.camera_gain)
-        if not filter_sent or not gain_sent:
+        exposure_sent = self.telescope.set_camera_exposure(
+            self.settings.camera_exposure_ms
+        )
+        if not filter_sent or not gain_sent or not exposure_sent:
             self.operation_status.setText(
                 "One or more camera settings could not be sent. Check the connection."
             )
 
     def apply_saved_settings(self) -> bool:
-        """Reapply a previously saved setup once after each SDK connection."""
-        if not self.settings.camera_configured or not self._connected():
+        """Initialize the telephoto preview with auto exposure on connection."""
+        if not self._connected():
             return False
-        filter_sent = self.telescope.set_camera_filter(self.settings.camera_filter)
-        gain_sent = self.telescope.set_camera_gain(self.settings.camera_gain)
+
+        # Restore saved filter/gain when configured. Gain selects manual
+        # exposure in the SDK, so auto exposure must be sent after it.
+        filter_sent = gain_sent = True
+        if self.settings.camera_configured:
+            filter_sent = self.telescope.set_camera_filter(
+                self.settings.camera_filter
+            )
+            gain_sent = self.telescope.set_camera_gain(
+                self.settings.camera_gain
+            )
+
+        auto_exposure_sent = self.telescope.set_camera_auto_exposure()
+        all_sent = filter_sent and gain_sent and auto_exposure_sent
         self.operation_status.setText(
-            "Reapplying saved camera setup..."
-            if filter_sent and gain_sent
-            else "Could not reapply all saved camera settings."
+            "Initializing camera with automatic exposure..."
+            if all_sent
+            else "Could not initialize all camera settings. Check the connection."
         )
-        return filter_sent and gain_sent
+        return all_sent
 
     def _on_camera_command_result(self, action: str, success: bool, message: str):
         self.operation_status.setText(message)
