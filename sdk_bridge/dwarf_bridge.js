@@ -373,6 +373,15 @@ async function main() {
         const position = Number(decoded?.pos);
         if (Number.isFinite(position)) report("focus_position", { position });
     });
+    dwarf.onAnyNotification((packet, decoded) => {
+        // Temporary read-only diagnostic: expose decoded notification payloads
+        // to identify whether the Mini broadcasts current camera parameters.
+        console.log("[DWARF_NOTIFICATION_RAW] " + JSON.stringify({
+            cmd: packet?.cmd ?? null,
+            moduleId: packet?.moduleId ?? null,
+            decoded
+        }));
+    });
     batteryUnsubscribe = dwarf.on(Command.NOTIFY_ELE, (packet, decoded) => {
         const rawLevel = decoded?.percentage ?? decoded?.level;
         const level = Number(rawLevel);
