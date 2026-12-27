@@ -579,6 +579,12 @@ class MosaicPage(QWidget):
             return
 
         tile_number = self.next_tile_index + 1
+        if self._next_tile_focus_diagnostics.get("starting_focus_position") is None:
+            initialized_position = getattr(self.autofocus, "_start_position", None)
+            if initialized_position is not None:
+                self._next_tile_focus_diagnostics["starting_focus_position"] = int(
+                    initialized_position
+                )
         if message.startswith("Autofocus complete."):
             self._set_tile_progress(
                 f"Tile {tile_number:02d} autofocus complete. Capturing photo..."
