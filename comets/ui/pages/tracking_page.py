@@ -380,7 +380,8 @@ class TrackingPage(QWidget):
 
         self.tele_view = QLabel("TELEPHOTO\nWaiting for feed...")
         self.tele_view.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.tele_view.setFixedSize(280, 158)
+        # Size the PiP relative to the wide preview, not fixed pixels.
+        self.tele_view.setFixedSize(1, 1)
         self.tele_view.setStyleSheet(
             "background-color: #101820;"
             "color: white;"
@@ -1224,7 +1225,16 @@ class TrackingPage(QWidget):
 
         return result
 
+    def _resize_tele_view(self):
+        """Scale the telephoto PiP with the available wide-preview width."""
+        preview_width = max(1, self.view.width())
+        pip_width = max(1, round(preview_width * 0.30))
+        pip_height = round(pip_width * 9 / 16)
+        if self.tele_view.size().width() != pip_width:
+            self.tele_view.setFixedSize(pip_width, pip_height)
+
     def _update_tele_display(self):
+        self._resize_tele_view()
         if self._tele_image is None:
             return
 
@@ -1303,6 +1313,7 @@ class TrackingPage(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self._resize_tele_view()
         self._update_wide_display(self._tracking_result)
         self._update_tele_display()
 
