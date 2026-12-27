@@ -596,6 +596,9 @@ class MosaicPage(QWidget):
         if not self.sequence_active or self.capture_in_progress:
             return
 
+        if self.autofocus.is_running or self._tile_autofocus_active:
+            return
+
         tile_number = self.next_tile_index + 1
         self._next_tile_focus_diagnostics = {
             "starting_focus_position": self.telescope.latest_focus_position,
@@ -612,9 +615,6 @@ class MosaicPage(QWidget):
                 "Per-tile autofocus is disabled in Mosaic settings."
             )
             self.request_tile_photo()
-            return
-
-        if self.autofocus.is_running or self._tile_autofocus_active:
             return
 
         self._tile_autofocus_active = True
