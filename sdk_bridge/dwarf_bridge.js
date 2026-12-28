@@ -339,6 +339,8 @@ async function handleCommand(command) {
 
             report("camera_parameters", {
                 filterValue: general.filterType ?? null,
+                // The Mini HTTP endpoint's currentValue is the gain value itself,
+                // not an index into values. Keep the catalog separately for writes.
                 gain: Number.isFinite(Number(gain.currentValue)) ? Number(gain.currentValue) : null,
                 exposure: exposureMs,
                 exposureName,
@@ -413,9 +415,9 @@ async function handleCommand(command) {
             // returned a response to it; do not block the camera queue on it.
             const verifyTele = await fetchTeleCameraParameters();
             const verifyGain = verifyTele.specialParams?.gain;
-            const verifiedGain = Array.isArray(verifyGain?.values)
-                ? verifyGain.values[Number(verifyGain.currentValue)]
-                : null;
+            // HTTP currentValue is the actual gain value (e.g. 20), not
+            // an array index. Indexing values here produces a false reading.
+            const verifiedGain = Number(verifyGain?.currentValue);
             report("camera_gain_write_verification", {
                 requestedGain: value,
                 requestedIndex: index,
