@@ -343,7 +343,13 @@ async function handleCommand(command) {
                 exposure: exposureMs,
                 exposureName,
                 gainMode: gain.currentMode ?? null,
-                exposureMode: exp.currentMode ?? null
+                exposureMode: exp.currentMode ?? null,
+                // Include raw catalog state so readback mapping can be verified
+                // without changing any camera settings.
+                rawGainCurrentValue: gain.currentValue ?? null,
+                rawGainValues: Array.isArray(gain.values) ? gain.values : null,
+                rawExposureCurrentValue: exp.currentValue ?? null,
+                rawExposureValues: Array.isArray(exp.values) ? exp.values : null
             });
         } catch (error) {
             report("camera_command_result", {
