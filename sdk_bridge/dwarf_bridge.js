@@ -402,10 +402,16 @@ async function handleCommand(command) {
                     `Mini does not offer gain ${value}. Available gains: ${JSON.stringify(gainValues)}`
                 );
             }
+            // Capture the exact catalog and mode used to translate the requested
+            // gain into the protocol index. This diagnostic will distinguish a
+            // bad catalog mapping from a Mini firmware write that is ignored.
+            const initialGain = gain?.currentValue ?? null;
+            const initialGainMode = gain?.currentMode ?? null;
+            const gainModeCommandSent = Number(gain?.currentMode) !== 1;
             // Avoid re-sending the gain-mode command when the Mini already
             // reports manual mode. Some firmware versions do not acknowledge a
             // redundant SET_GAIN_MODE, which prevents the actual gain write.
-            if (Number(gain.currentMode) !== 1) {
+            if (gainModeCommandSent) {
                 await dwarf.sendCommand(Command.CAMERA_TELE_SET_GAIN_MODE, { mode: 1 });
             }
             // ReqSetGain uses the protocol field "index", not "value".
@@ -421,6 +427,10 @@ async function handleCommand(command) {
             report("camera_gain_write_verification", {
                 requestedGain: value,
                 requestedIndex: index,
+                gainCatalog: gainValues,
+                initialGain,
+                initialGainMode,
+                gainModeCommandSent,
                 reportedGainIndex: verifyGain?.currentValue ?? null,
                 reportedGain: verifiedGain ?? null,
                 gainMode: verifyGain?.currentMode ?? null
