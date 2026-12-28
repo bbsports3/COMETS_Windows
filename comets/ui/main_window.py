@@ -38,6 +38,7 @@ class MainWindow(QMainWindow):
         self._closing = False
         self._shutdown_complete = False
         self._camera_preferences_applied = False
+        self._camera_readback_pending = False
 
         self.setWindowTitle("DWARF MINI COMETS")
         self.resize(1180, 760)
@@ -128,9 +129,21 @@ class MainWindow(QMainWindow):
         self.services.telescope.status_changed.connect(
             self.on_telescope_status
         )
+        self.services.telescope.camera_parameters_changed.connect(
+            self._on_startup_camera_parameters
+        )
+        self.services.telescope.camera_parameters_changed.connect(
+            self.status_strip.set_camera_parameters
+        )
+        self.services.telescope.camera_command_result.connect(
+            self._on_startup_camera_command_result
+        )
 
         self.services.telescope.battery_changed.connect(
             self.status_strip.set_battery
+        )
+        self.services.telescope.camera_filter_changed.connect(
+            self.status_strip.set_filter
         )
 
         self.setStyleSheet(
@@ -422,9 +435,13 @@ class MainWindow(QMainWindow):
 
         if status.state != ConnectionState.CONNECTED:
             self._camera_preferences_applied = False
-        elif not self._camera_preferences_applied:
-            self._camera_preferences_applied = True
-            self.pages["camera"].apply_saved_settings()
+            self._camera_readback_pending = False
+        elif not self._camera_preferences_applied and not self._camera_readback_pending:
+            # Read the Mini before sending any saved filter/gain preferences.
+            # The bridge opens the tele camera without changing its settings.
+            self._camera_readback_pending = True
+            if not self.services.telescope.read_camera_parameters():
+                self._finish_camera_startup_readback(success=False)
 
         self.pages["home"].set_connection_message(
             status.message
@@ -451,6 +468,36 @@ class MainWindow(QMainWindow):
 
         if self._closing:
             QTimer.singleShot(0, self._poll_shutdown)
+
+    def _on_startup_camera_parameters(self, parameters):
+        if not self._camera_readback_pending:
+            return
+        self._finish_camera_startup_readback(success=True)
+
+    def _on_startup_camera_command_result(self, action, success, message):
+        if action == "read_parameters" and self._camera_readback_pending and not success:
+            self._finish_camera_startup_readback(success=False)
+
+        if success and action in ("camera_set_gain", "camera_set_exposure"):
+            camera_page = self.pages["camera"]
+            self.status_strip.set_gain_exposure(
+                camera_page.gain_spin.value(),
+                round(camera_page.exposure_spin.value() * 1000),
+            )
+
+    def _finish_camera_startup_readback(self, success: bool):
+        self._camera_readback_pending = False
+        self._camera_preferences_applied = True
+        camera_page = self.pages["camera"]
+        if success:
+            camera_page.operation_status.setText(
+                "Mini settings read. Startup left all camera settings unchanged."
+            )
+        else:
+            camera_page.operation_status.setText(
+                "Could not read Mini settings. Startup left camera settings unchanged; "
+                "use READ CURRENT MINI SETTINGS to retry."
+            )
 
     def closeEvent(self, event):
         if self._shutdown_complete:

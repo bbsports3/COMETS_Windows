@@ -17,6 +17,8 @@ class TelescopeService(QObject):
     photo_captured = Signal(str)
     photo_capture_failed = Signal(str)
     camera_command_result = Signal(str, bool, str)
+    camera_parameters_changed = Signal(object)
+    camera_filter_changed = Signal(object)
     focus_position_changed = Signal(int)
 
     DIRECTIONS = {
@@ -254,6 +256,11 @@ class TelescopeService(QObject):
             return False
         return self._send_command({"action": "camera_focus_stop"})
 
+    def read_camera_parameters(self) -> bool:
+        if not self.is_connected():
+            return False
+        return self._send_command({"action": "camera_read_parameters"})
+
     def set_camera_filter(self, camera_filter: str) -> bool:
         if camera_filter not in ("astro", "duo-band") or not self.is_connected():
             return False
@@ -335,6 +342,7 @@ class TelescopeService(QObject):
         try:
             message = json.loads(line)
         except json.JSONDecodeError:
+            print(line, flush=True)
             self.log_message.emit(line)
             return
 
@@ -400,6 +408,12 @@ class TelescopeService(QObject):
                 self._latest_focus_position = position
                 self.focus_position_changed.emit(position)
 
+        elif event == "camera_parameters":
+            self.camera_parameters_changed.emit(message)
+
+        elif event == "camera_filter_state":
+            self.camera_filter_changed.emit(message.get("filterValue"))
+
         elif event == "camera_command_result":
             self.camera_command_result.emit(
                 str(message.get("action", "camera")),
@@ -436,6 +450,7 @@ class TelescopeService(QObject):
         message = data.decode("utf-8", errors="replace").strip()
 
         if message:
+            print(message, flush=True)
             self.log_message.emit(message)
 
     def _on_process_error(self, error) -> None:

@@ -35,6 +35,9 @@ let batteryUnsubscribe = null;
 let focusPositionUnsubscribe = null;
 let shuttingDown = false;
 let cameraReady = false;
+// The Mini reports filter changes through NOTIFY_GENERAL_INT_PARAM.
+// Do not trust the HTTP catalog for filter readback; it can be stale.
+let currentFilterValue = null;
 let captureInProgress = false;
 let currentDirection = null;
 let lastCommandTime = 0;
@@ -56,6 +59,46 @@ async function ensureTeleCameraReady() {
         await dwarf.cameraTele.openCamera();
         cameraReady = true;
     }
+}
+
+async function fetchTeleCameraParameters() {
+    const response = await fetch(`http://${host}:8082/shootingMode/getParamAndSetting`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ modeId: 2 }),
+        signal: AbortSignal.timeout(5000)
+    });
+    if (!response.ok) {
+        throw new Error(`Mini settings endpoint returned HTTP ${response.status}.`);
+    }
+    const payload = await response.json();
+    if (payload?.code !== 0 || !payload?.data) {
+        throw new Error("Mini did not return camera settings for Astro mode.");
+    }
+    const tele = (payload.data.cameraParams || []).find(
+        camera => Number(camera.cameraId) === 0
+    );
+    if (!tele) {
+        throw new Error("Mini response did not include telephoto camera settings.");
+    }
+    return tele;
+}
+
+function parseShutterMilliseconds(name) {
+    if (typeof name !== "string") return null;
+    const shutter = name.trim();
+    const fraction = shutter.match(/^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/);
+    const seconds = fraction
+        ? Number(fraction[1]) / Number(fraction[2])
+        : Number(shutter);
+    return Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : null;
+}
+
+function findParameterIndex(parameter, matchesValue) {
+    const values = Array.isArray(parameter?.values) ? parameter.values : [];
+    const match = values.find(item => matchesValue(item));
+    const index = Number(match?.value);
+    return Number.isInteger(index) && index >= 0 ? index : null;
 }
 
 async function cameraOperation(action, operation) {
@@ -245,6 +288,81 @@ async function handleCommand(command) {
         await queueCameraOperation("manual_focus_stop", async () => {
             await dwarf.focus.stopManualContinuous();
         });
+    } else if (command.action === "camera_read_parameters") {
+        // Read-only local HTTP catalog. Open the tele camera first, as the
+        // Mini only returns current settings after its camera session is active.
+        // Opening the camera does not change filter, gain, or exposure settings.
+        try {
+            await ensureTeleCameraReady();
+            const response = await fetch(
+                `http://${host}:8082/shootingMode/getParamAndSetting`,
+                {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ modeId: 2 }),
+                    signal: AbortSignal.timeout(5000)
+                }
+            );
+            if (!response.ok) {
+                throw new Error(`Mini settings endpoint returned HTTP ${response.status}.`);
+            }
+            const payload = await response.json();
+            if (payload?.code !== 0 || !payload?.data) {
+                throw new Error("Mini did not return camera settings for Astro mode.");
+            }
+            const tele = (payload.data.cameraParams || []).find(
+                camera => Number(camera.cameraId) === 0
+            );
+            if (!tele) {
+                throw new Error("Mini response did not include telephoto camera settings.");
+            }
+
+            const general = Object.fromEntries(
+                (tele.generalParams || []).map(param => [param.name, param.currentValue])
+            );
+            const special = tele.specialParams || {};
+            const exp = special.exp || {};
+            const gain = special.gain || {};
+            const exposureIndex = exp.currentValue;
+            const exposureName = (exp.values || []).find(
+                item => Number(item.value) === Number(exposureIndex)
+            )?.name ?? null;
+
+            let exposureMs = null;
+            if (typeof exposureName === "string") {
+                const shutter = exposureName.trim();
+                const fraction = shutter.match(/^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/);
+                const seconds = fraction
+                    ? Number(fraction[1]) / Number(fraction[2])
+                    : Number(shutter);
+                if (Number.isFinite(seconds) && seconds > 0) {
+                    exposureMs = Math.round(seconds * 1000);
+                }
+            }
+
+            report("camera_parameters", {
+                filterValue: currentFilterValue,
+                // The Mini HTTP endpoint's currentValue is the gain value itself,
+                // not an index into values. Keep the catalog separately for writes.
+                gain: Number.isFinite(Number(gain.currentValue)) ? Number(gain.currentValue) : null,
+                exposure: exposureMs,
+                exposureName,
+                gainMode: gain.currentMode ?? null,
+                exposureMode: exp.currentMode ?? null,
+                // Include raw catalog state so readback mapping can be verified
+                // without changing any camera settings.
+                rawGainCurrentValue: gain.currentValue ?? null,
+                rawGainValues: Array.isArray(gain.values) ? gain.values : null,
+                rawExposureCurrentValue: exp.currentValue ?? null,
+                rawExposureValues: Array.isArray(exp.values) ? exp.values : null
+            });
+        } catch (error) {
+            report("camera_command_result", {
+                action: "read_parameters",
+                success: false,
+                message: error?.message || String(error)
+            });
+        }
     } else if (command.action === "camera_set_filter") {
         const value = FILTER_VALUES[command.filter];
         if (value === undefined) {
@@ -274,10 +392,59 @@ async function handleCommand(command) {
         }
         await queueCameraOperation("gain", async () => {
             await ensureTeleCameraReady();
-            await dwarf.cameraTele.setGain(value);
-            // Keep exposure under manual control after changing gain.
-            // The SDK protocol uses mode 0 for Auto and mode 1 for Manual.
-            await dwarf.cameraTele.setExposureMode(1);
+            const tele = await fetchTeleCameraParameters();
+            const gain = tele.specialParams?.gain;
+            // Mini returns gain.values as the actual numeric choices, in
+            // protocol-index order (not {name, value} catalog objects).
+            const gainValues = Array.isArray(gain?.values) ? gain.values : [];
+            const index = gainValues.findIndex(item =>
+                Number(item) === value
+            );
+            if (index < 0) {
+                throw new Error(
+                    `Mini does not offer gain ${value}. Available gains: ${JSON.stringify(gainValues)}`
+                );
+            }
+            // PARAM_SET_GAIN uses a packed int64 parameter ID plus mode and
+            // the actual gain value. The live Mini notification identifies
+            // tele gain as mode=1, section=1, camera=0, parameter=2:
+            // 0x0101000000000002. Keep this as Long-compatible low/high parts;
+            // a JS Number or decimal string can corrupt this 17-digit int64.
+            const initialGain = gain?.currentValue ?? null;
+            const initialGainMode = gain?.currentMode ?? null;
+            const gainModeCommandSent = Number(gain?.currentMode) !== 1;
+            if (gainModeCommandSent) {
+                await dwarf.sendCommand(Command.CAMERA_TELE_SET_GAIN_MODE, { mode: 1 });
+            }
+            const gainParamId = {
+                low: 2,
+                high: 0x01010000,
+                unsigned: false
+            };
+            await dwarf.sendCommand(Command.PARAM_SET_GAIN, {
+                paramId: gainParamId,
+                mode: 1,
+                value
+            });
+            // Verify through the Mini's HTTP camera-settings endpoint.
+            const verifyTele = await fetchTeleCameraParameters();
+            const verifyGain = verifyTele.specialParams?.gain;
+            const verifiedGain = Number(verifyGain?.currentValue);
+            report("camera_gain_write_verification", {
+                requestedGain: value,
+                initialGain,
+                initialGainMode,
+                gainModeCommandSent,
+                parameterId: "72339069014638594",
+                parameterMode: 1,
+                reportedGain: Number.isFinite(verifiedGain) ? verifiedGain : null,
+                gainMode: verifyGain?.currentMode ?? null
+            });
+            if (Number.isFinite(Number(verifiedGain)) && Number(verifiedGain) !== value) {
+                throw new Error(
+                    `Mini reports gain ${verifiedGain} after requesting ${value}.`
+                );
+            }
         });
     } else if (command.action === "camera_set_exposure") {
         const value = Number(command.value);
@@ -291,8 +458,24 @@ async function handleCommand(command) {
         }
         await queueCameraOperation("exposure", async () => {
             await ensureTeleCameraReady();
-            await dwarf.cameraTele.setExposureMode(1);
-            await dwarf.cameraTele.setExposure(value);
+            const tele = await fetchTeleCameraParameters();
+            const exposure = tele.specialParams?.exp;
+            const index = findParameterIndex(exposure, item => {
+                const shutterMs = parseShutterMilliseconds(item?.name);
+                return shutterMs !== null && shutterMs === value;
+            });
+            if (index === null) {
+                const catalog = {
+                    parameterKeys: exposure && typeof exposure === "object" ? Object.keys(exposure) : [],
+                    values: Array.isArray(exposure?.values) ? exposure.values.slice(0, 40) : exposure ?? null
+                };
+                throw new Error(
+                    `Mini did not provide a shutter index for ${value} ms. Raw exposure catalog: ${JSON.stringify(catalog)}`
+                );
+            }
+            // ReqSetExp also expects "index", not the SDK helper's "value".
+            await dwarf.sendCommand(Command.CAMERA_TELE_SET_EXP_MODE, { mode: 1 });
+            await dwarf.sendCommand(Command.CAMERA_TELE_SET_EXP, { index });
         });
     } else if (command.action === "camera_auto_exposure") {
         await queueCameraOperation("auto_exposure", async () => {
@@ -343,13 +526,30 @@ async function main() {
         reconnectDelay: 1000,
         maxReconnectDelay: 10000,
         requestTimeout: 10000,
-        logLevel: "warn"
+        logLevel: "info"
     });
     await dwarf.connect();
     report("connected", { host, connected: dwarf.connected });
     focusPositionUnsubscribe = dwarf.on(Command.NOTIFY_FOCUS_POSITION, (packet, decoded) => {
         const position = Number(decoded?.pos);
         if (Number.isFinite(position)) report("focus_position", { position });
+    });
+    dwarf.onAnyNotification((packet, decoded) => {
+        const cmd = Number(packet?.cmd);
+        const paramId = String(decoded?.paramId ?? "");
+        if (cmd === 15264 && paramId === FILTER_PARAM_ID) {
+            const value = Number(decoded?.value);
+            if (Number.isInteger(value) && Object.values(FILTER_VALUES).includes(value)) {
+                currentFilterValue = value;
+                report("camera_filter_state", { filterValue: value, source: "mini_notification" });
+            }
+        }
+        // Keep raw notification logging while validating Mini behavior.
+        console.log("[DWARF_NOTIFICATION_RAW] " + JSON.stringify({
+            cmd: packet?.cmd ?? null,
+            moduleId: packet?.moduleId ?? null,
+            decoded
+        }));
     });
     batteryUnsubscribe = dwarf.on(Command.NOTIFY_ELE, (packet, decoded) => {
         const rawLevel = decoded?.percentage ?? decoded?.level;
