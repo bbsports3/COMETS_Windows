@@ -383,19 +383,15 @@ async function handleCommand(command) {
             await ensureTeleCameraReady();
             const tele = await fetchTeleCameraParameters();
             const gain = tele.specialParams?.gain;
-            const index = findParameterIndex(gain, item => {
-                const label = Number(String(item?.name ?? "").trim());
-                return Number.isFinite(label) && label === value;
-            });
-            if (index === null) {
-                // Preserve the raw Mini response: its catalog entries do not
-                // necessarily use the SDK's assumed name/value property names.
-                const catalog = {
-                    parameterKeys: gain && typeof gain === "object" ? Object.keys(gain) : [],
-                    values: Array.isArray(gain?.values) ? gain.values.slice(0, 40) : gain ?? null
-                };
+            // Mini returns gain.values as the actual numeric choices, in
+            // protocol-index order (not {name, value} catalog objects).
+            const gainValues = Array.isArray(gain?.values) ? gain.values : [];
+            const index = gainValues.findIndex(item =>
+                Number(item) === value
+            );
+            if (index < 0) {
                 throw new Error(
-                    `Mini did not provide a gain index for gain ${value}. Raw gain catalog: ${JSON.stringify(catalog)}`
+                    `Mini does not offer gain ${value}. Available gains: ${JSON.stringify(gainValues)}`
                 );
             }
             // The SDK's convenience setter sends { value }, but ReqSetGain
