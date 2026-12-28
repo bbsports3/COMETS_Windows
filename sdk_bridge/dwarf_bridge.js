@@ -291,6 +291,17 @@ async function handleCommand(command) {
         // Opening the camera does not change filter, gain, or exposure settings.
         try {
             await ensureTeleCameraReady();
+            // Read-only SDK probe: ask the Mini for its standard tele camera
+            // parameter list. This is separate from general integer params;
+            // inspect the response to see whether the filter is exposed here.
+            try {
+                const sdkParams = await dwarf.cameraTele.getAllParams();
+                report("camera_sdk_all_params", { response: sdkParams });
+            } catch (sdkError) {
+                report("camera_sdk_all_params", {
+                    error: sdkError?.message || String(sdkError)
+                });
+            }
             const response = await fetch(
                 `http://${host}:8082/shootingMode/getParamAndSetting`,
                 {
