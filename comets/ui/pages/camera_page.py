@@ -237,18 +237,6 @@ class CameraPage(QWidget):
             "QGroupBox { font-size: 15px; font-weight: 700; }"
         )
         mosaic_layout = QVBoxLayout(mosaic_group)
-        self.mosaic_per_tile_autofocus_check = QCheckBox(
-            "Enable intelligent per-tile autofocus"
-        )
-        self.mosaic_per_tile_autofocus_check.setMinimumHeight(42)
-        self.mosaic_per_tile_autofocus_check.setChecked(
-            bool(self.settings.mosaic_per_tile_autofocus_enabled)
-        )
-        self.mosaic_per_tile_autofocus_check.toggled.connect(
-            self._save_mosaic_preference
-        )
-        mosaic_layout.addWidget(self.mosaic_per_tile_autofocus_check)
-
         overlap_row = QHBoxLayout()
         overlap_row.addWidget(QLabel("Mosaic tile overlap"))
         self.mosaic_overlap_spin = QSpinBox()
@@ -265,6 +253,18 @@ class CameraPage(QWidget):
         overlap_row.addWidget(self.mosaic_overlap_spin)
         overlap_row.addStretch(1)
         mosaic_layout.addLayout(overlap_row)
+
+        self.mosaic_per_tile_autofocus_check = QCheckBox(
+            "Enable intelligent per-tile autofocus"
+        )
+        self.mosaic_per_tile_autofocus_check.setMinimumHeight(42)
+        self.mosaic_per_tile_autofocus_check.setChecked(
+            bool(self.settings.mosaic_per_tile_autofocus_enabled)
+        )
+        self.mosaic_per_tile_autofocus_check.toggled.connect(
+            self._save_mosaic_preference
+        )
+        mosaic_layout.addWidget(self.mosaic_per_tile_autofocus_check)
 
         mosaic_hint = QLabel(
             "COMETS fully autofocuses the first tile, then quickly checks "
