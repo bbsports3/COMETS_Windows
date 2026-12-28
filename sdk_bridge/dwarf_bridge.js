@@ -408,20 +408,24 @@ async function handleCommand(command) {
             }
             // ReqSetGain uses the protocol field "index", not "value".
             await dwarf.sendCommand(Command.CAMERA_TELE_SET_GAIN, { index });
-            // Verify against the camera's direct SDK getter rather than
-            // trusting the generic SET acknowledgement or HTTP catalog.
-            const deviceGain = await dwarf.sendCommand(Command.CAMERA_TELE_GET_GAIN);
-            const deviceGainMode = await dwarf.sendCommand(Command.CAMERA_TELE_GET_GAIN_MODE);
+            // Verify through the Mini's HTTP camera-settings endpoint.
+            // The SDK GET_GAIN command is defined, but this firmware has not
+            // returned a response to it; do not block the camera queue on it.
+            const verifyTele = await fetchTeleCameraParameters();
+            const verifyGain = verifyTele.specialParams?.gain;
+            const verifiedGain = Array.isArray(verifyGain?.values)
+                ? verifyGain.values[Number(verifyGain.currentValue)]
+                : null;
             report("camera_gain_write_verification", {
                 requestedGain: value,
                 requestedIndex: index,
-                deviceGain,
-                deviceGainMode
+                reportedGainIndex: verifyGain?.currentValue ?? null,
+                reportedGain: verifiedGain ?? null,
+                gainMode: verifyGain?.currentMode ?? null
             });
-            const returnedGain = Number(deviceGain?.value);
-            if (Number.isFinite(returnedGain) && returnedGain !== index && returnedGain !== value) {
+            if (Number.isFinite(Number(verifiedGain)) && Number(verifiedGain) !== value) {
                 throw new Error(
-                    `Mini did not retain requested gain ${value}; direct GET_GAIN returned ${JSON.stringify(deviceGain)}.`
+                    `Mini reports gain ${verifiedGain} after requesting ${value}.`
                 );
             }
         });
