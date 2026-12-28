@@ -132,6 +132,9 @@ class MainWindow(QMainWindow):
         self.services.telescope.camera_parameters_changed.connect(
             self._on_startup_camera_parameters
         )
+        self.services.telescope.camera_parameters_changed.connect(
+            self.status_strip.set_camera_parameters
+        )
         self.services.telescope.camera_command_result.connect(
             self._on_startup_camera_command_result
         )
@@ -474,6 +477,13 @@ class MainWindow(QMainWindow):
     def _on_startup_camera_command_result(self, action, success, message):
         if action == "read_parameters" and self._camera_readback_pending and not success:
             self._finish_camera_startup_readback(success=False)
+
+        if success and action in ("camera_set_gain", "camera_set_exposure"):
+            camera_page = self.pages["camera"]
+            self.status_strip.set_gain_exposure(
+                camera_page.gain_spin.value(),
+                round(camera_page.exposure_spin.value() * 1000),
+            )
 
     def _finish_camera_startup_readback(self, success: bool):
         self._camera_readback_pending = False
