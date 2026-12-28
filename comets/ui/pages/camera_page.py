@@ -427,20 +427,8 @@ class CameraPage(QWidget):
         else:
             exposure_text = f"Unavailable ({exposure})"
 
-        gain_mode = parameters.get("gainMode")
-        exposure_mode = parameters.get("exposureMode")
-        gain_mode_text = "Auto" if gain_mode == 0 else "Manual" if gain_mode == 1 else f"Unknown ({gain_mode})"
-        exposure_mode_text = "Auto" if exposure_mode == 0 else "Manual" if exposure_mode == 1 else f"Unknown ({exposure_mode})"
-
-        raw_gain = parameters.get("rawGainCurrentValue")
-        raw_exp = parameters.get("rawExposureCurrentValue")
-        raw_gain_values = parameters.get("rawGainValues")
-        raw_exp_values = parameters.get("rawExposureValues")
         self.readback_status.setText(
-            f"Read from Mini — Filter: {filter_text} | Gain: {gain_text} ({gain_mode_text}) | "
-            f"Exposure: {exposure_text} ({exposure_mode_text})\\n"
-            f"Raw indexes — Gain: {raw_gain!r}; Exposure: {raw_exp!r}\\n"
-            f"Catalogs — Gain: {raw_gain_values!r}; Exposure: {raw_exp_values!r}"
+            f"Read from Mini — Filter: {filter_text} | Exposure: {exposure_text} | Gain: {gain_text}"
         )
         self.read_camera_button.setEnabled(self._connected() and not self.autofocus.is_running)
 
