@@ -15,6 +15,7 @@ class SettingsTests(unittest.TestCase):
                 tele_boresight_offset_y=-13,
                 target_selection_magnification_enabled=True,
                 mosaic_per_tile_autofocus_enabled=True,
+                mosaic_overlap_percent=55,
             )
             save_settings(settings, path)
             loaded = load_settings(path)
@@ -25,9 +26,13 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(loaded.tele_boresight_offset_y, -13)
             self.assertTrue(loaded.target_selection_magnification_enabled)
             self.assertTrue(loaded.mosaic_per_tile_autofocus_enabled)
+            self.assertEqual(loaded.mosaic_overlap_percent, 55)
 
     def test_mosaic_per_tile_autofocus_defaults_to_disabled(self):
         self.assertFalse(AppSettings().mosaic_per_tile_autofocus_enabled)
+
+    def test_mosaic_overlap_defaults_to_recommended_45_percent(self):
+        self.assertEqual(AppSettings().mosaic_overlap_percent, 45)
 
     def test_save_and_load(self):
         with tempfile.TemporaryDirectory() as folder:

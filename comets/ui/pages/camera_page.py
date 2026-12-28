@@ -237,6 +237,23 @@ class CameraPage(QWidget):
             "QGroupBox { font-size: 15px; font-weight: 700; }"
         )
         mosaic_layout = QVBoxLayout(mosaic_group)
+        overlap_row = QHBoxLayout()
+        overlap_row.addWidget(QLabel("Mosaic tile overlap"))
+        self.mosaic_overlap_spin = QSpinBox()
+        self.mosaic_overlap_spin.setRange(10, 70)
+        self.mosaic_overlap_spin.setSingleStep(5)
+        self.mosaic_overlap_spin.setSuffix("%")
+        self.mosaic_overlap_spin.setValue(
+            max(10, min(70, int(self.settings.mosaic_overlap_percent)))
+        )
+        self.mosaic_overlap_spin.setToolTip(
+            "Percentage of each tile that overlaps its neighboring tile. Recommended: 45%."
+        )
+        self.mosaic_overlap_spin.valueChanged.connect(self._save_mosaic_overlap)
+        overlap_row.addWidget(self.mosaic_overlap_spin)
+        overlap_row.addStretch(1)
+        mosaic_layout.addLayout(overlap_row)
+
         self.mosaic_per_tile_autofocus_check = QCheckBox(
             "Enable intelligent per-tile autofocus"
         )
@@ -248,6 +265,7 @@ class CameraPage(QWidget):
             self._save_mosaic_preference
         )
         mosaic_layout.addWidget(self.mosaic_per_tile_autofocus_check)
+
         mosaic_hint = QLabel(
             "COMETS fully autofocuses the first tile, then quickly checks "
             "nearby focus positions on later tiles. Full autofocus runs again "
@@ -490,6 +508,14 @@ class CameraPage(QWidget):
                 else "Per-tile Mosaic autofocus disabled."
             )
 
+    def _save_mosaic_overlap(self, value: int):
+        self.settings.mosaic_overlap_percent = max(10, min(70, int(value)))
+        save_settings(self.settings)
+        if hasattr(self, "operation_status"):
+            self.operation_status.setText(
+                f"Mosaic tile overlap set to {self.settings.mosaic_overlap_percent}%."
+            )
+
     def _apply_and_remember(self):
         if not self._connected():
             return
@@ -505,6 +531,7 @@ class CameraPage(QWidget):
         self.settings.mosaic_per_tile_autofocus_enabled = (
             self.mosaic_per_tile_autofocus_check.isChecked()
         )
+        self.settings.mosaic_overlap_percent = self.mosaic_overlap_spin.value()
         self.settings.camera_configured = True
         save_settings(self.settings)
         self._camera_command_error = None

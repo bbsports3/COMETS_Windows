@@ -18,6 +18,7 @@ class AppSettings:
     tele_boresight_offset_y: int = 0
     target_selection_magnification_enabled: bool = False
     mosaic_per_tile_autofocus_enabled: bool = False
+    mosaic_overlap_percent: int = 45
 
 def load_settings(path: Path = SETTINGS_FILE) -> AppSettings:
     if not path.exists():
