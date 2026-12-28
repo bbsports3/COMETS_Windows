@@ -25,6 +25,22 @@ class MosaicBoresightTests(unittest.TestCase):
             self.assertAlmostEqual(pointing_y, center_y + 13)
 
 
+    def test_tile_spacing_uses_configured_overlap_percentage(self):
+        import tempfile
+
+        counts = {}
+        for overlap in (20, 45):
+            service = MosaicService(
+                telescope=None,
+                settings=AppSettings(mosaic_overlap_percent=overlap),
+            )
+            with tempfile.TemporaryDirectory() as folder:
+                service.output_dir = Path(folder)
+                tiles, _ = service.plan_tiles((0, 0, 200, 100), (360, 640, 3))
+                counts[overlap] = len(tiles)
+
+        self.assertGreater(counts[45], counts[20])
+
     def test_manifest_records_focus_position_for_each_tile(self):
         import json
 
