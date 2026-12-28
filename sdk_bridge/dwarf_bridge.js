@@ -400,9 +400,13 @@ async function handleCommand(command) {
                     `Mini does not offer gain ${value}. Available gains: ${JSON.stringify(gainValues)}`
                 );
             }
-            // The SDK's convenience setter sends { value }, but ReqSetGain
-            // defines this field as "index". Send the protocol field explicitly.
-            await dwarf.sendCommand(Command.CAMERA_TELE_SET_GAIN_MODE, { mode: 1 });
+            // Avoid re-sending the gain-mode command when the Mini already
+            // reports manual mode. Some firmware versions do not acknowledge a
+            // redundant SET_GAIN_MODE, which prevents the actual gain write.
+            if (Number(gain.currentMode) !== 1) {
+                await dwarf.sendCommand(Command.CAMERA_TELE_SET_GAIN_MODE, { mode: 1 });
+            }
+            // ReqSetGain uses the protocol field "index", not "value".
             await dwarf.sendCommand(Command.CAMERA_TELE_SET_GAIN, { index });
         });
     } else if (command.action === "camera_set_exposure") {
