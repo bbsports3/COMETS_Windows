@@ -508,6 +508,7 @@ class CameraPage(QWidget):
         self.settings.camera_configured = True
         save_settings(self.settings)
         self._camera_command_error = None
+        self._apply_pending_actions = {"filter", "gain", "exposure"}
         self.operation_status.setText(
             "Applying filter, gain, and manual shutter speed..."
         )
@@ -517,6 +518,7 @@ class CameraPage(QWidget):
             self.settings.camera_exposure_ms
         )
         if not filter_sent or not gain_sent or not exposure_sent:
+            self._apply_pending_actions.clear()
             self.operation_status.setText(
                 "One or more camera settings could not be sent. Check the connection."
             )
@@ -524,6 +526,24 @@ class CameraPage(QWidget):
     def _on_camera_command_result(self, action: str, success: bool, message: str):
         # Apply queues filter, gain, and exposure separately. Keep the first
         # failure visible instead of allowing a later success to hide it.
+        if action in getattr(self, "_apply_pending_actions", set()):
+            self._apply_pending_actions.discard(action)
+            if not success:
+                self._camera_command_error = f"{action}: {message}"
+                self.operation_status.setText(self._camera_command_error)
+            elif not self._camera_command_error:
+                self.operation_status.setText(message)
+
+            if (
+                not self._apply_pending_actions
+                and not self._camera_command_error
+            ):
+                self.operation_status.setText(
+                    "Settings applied. Reading them back from the Mini..."
+                )
+                self._read_camera_parameters()
+            return
+
         if not success:
             self._camera_command_error = f"{action}: {message}"
             self.operation_status.setText(self._camera_command_error)
