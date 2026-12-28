@@ -388,14 +388,14 @@ async function handleCommand(command) {
                 return Number.isFinite(label) && label === value;
             });
             if (index === null) {
-                const available = Array.isArray(gain?.values)
-                    ? gain.values.map(item => ({
-                        name: item?.name ?? null,
-                        value: item?.value ?? null
-                    }))
-                    : [];
+                // Preserve the raw Mini response: its catalog entries do not
+                // necessarily use the SDK's assumed name/value property names.
+                const catalog = {
+                    parameterKeys: gain && typeof gain === "object" ? Object.keys(gain) : [],
+                    values: Array.isArray(gain?.values) ? gain.values.slice(0, 40) : gain ?? null
+                };
                 throw new Error(
-                    `Mini did not provide a gain index for gain ${value}. Gain catalog: ${JSON.stringify(available)}`
+                    `Mini did not provide a gain index for gain ${value}. Raw gain catalog: ${JSON.stringify(catalog)}`
                 );
             }
             // The SDK's convenience setter sends { value }, but ReqSetGain
@@ -422,7 +422,13 @@ async function handleCommand(command) {
                 return shutterMs !== null && shutterMs === value;
             });
             if (index === null) {
-                throw new Error(`Mini does not offer the requested shutter speed (${value} ms).`);
+                const catalog = {
+                    parameterKeys: exposure && typeof exposure === "object" ? Object.keys(exposure) : [],
+                    values: Array.isArray(exposure?.values) ? exposure.values.slice(0, 40) : exposure ?? null
+                };
+                throw new Error(
+                    `Mini did not provide a shutter index for ${value} ms. Raw exposure catalog: ${JSON.stringify(catalog)}`
+                );
             }
             // ReqSetExp also expects "index", not the SDK helper's "value".
             await dwarf.sendCommand(Command.CAMERA_TELE_SET_EXP_MODE, { mode: 1 });
