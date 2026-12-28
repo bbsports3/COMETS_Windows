@@ -402,37 +402,39 @@ async function handleCommand(command) {
                     `Mini does not offer gain ${value}. Available gains: ${JSON.stringify(gainValues)}`
                 );
             }
-            // Capture the exact catalog and mode used to translate the requested
-            // gain into the protocol index. This diagnostic will distinguish a
-            // bad catalog mapping from a Mini firmware write that is ignored.
+            // PARAM_SET_GAIN uses a packed int64 parameter ID plus mode and
+            // the actual gain value. The live Mini notification identifies
+            // tele gain as mode=1, section=1, camera=0, parameter=2:
+            // 0x0101000000000002. Keep this as Long-compatible low/high parts;
+            // a JS Number or decimal string can corrupt this 17-digit int64.
             const initialGain = gain?.currentValue ?? null;
             const initialGainMode = gain?.currentMode ?? null;
             const gainModeCommandSent = Number(gain?.currentMode) !== 1;
-            // Avoid re-sending the gain-mode command when the Mini already
-            // reports manual mode. Some firmware versions do not acknowledge a
-            // redundant SET_GAIN_MODE, which prevents the actual gain write.
             if (gainModeCommandSent) {
                 await dwarf.sendCommand(Command.CAMERA_TELE_SET_GAIN_MODE, { mode: 1 });
             }
-            // ReqSetGain uses the protocol field "index", not "value".
-            await dwarf.sendCommand(Command.CAMERA_TELE_SET_GAIN, { index });
+            const gainParamId = {
+                low: 2,
+                high: 0x01010000,
+                unsigned: false
+            };
+            await dwarf.sendCommand(Command.PARAM_SET_GAIN, {
+                paramId: gainParamId,
+                mode: 1,
+                value
+            });
             // Verify through the Mini's HTTP camera-settings endpoint.
-            // The SDK GET_GAIN command is defined, but this firmware has not
-            // returned a response to it; do not block the camera queue on it.
             const verifyTele = await fetchTeleCameraParameters();
             const verifyGain = verifyTele.specialParams?.gain;
-            // HTTP currentValue is the actual gain value (e.g. 20), not
-            // an array index. Indexing values here produces a false reading.
             const verifiedGain = Number(verifyGain?.currentValue);
             report("camera_gain_write_verification", {
                 requestedGain: value,
-                requestedIndex: index,
-                gainCatalog: gainValues,
                 initialGain,
                 initialGainMode,
                 gainModeCommandSent,
-                reportedGainIndex: verifyGain?.currentValue ?? null,
-                reportedGain: verifiedGain ?? null,
+                parameterId: "72339069014638594",
+                parameterMode: 1,
+                reportedGain: Number.isFinite(verifiedGain) ? verifiedGain : null,
                 gainMode: verifyGain?.currentMode ?? null
             });
             if (Number.isFinite(Number(verifiedGain)) && Number(verifiedGain) !== value) {
