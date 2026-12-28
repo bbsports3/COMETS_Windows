@@ -35,6 +35,9 @@ let batteryUnsubscribe = null;
 let focusPositionUnsubscribe = null;
 let shuttingDown = false;
 let cameraReady = false;
+// The Mini reports filter changes through NOTIFY_GENERAL_INT_PARAM.
+// Do not trust the HTTP catalog for filter readback; it can be stale.
+let currentFilterValue = null;
 let captureInProgress = false;
 let currentDirection = null;
 let lastCommandTime = 0;
@@ -291,27 +294,6 @@ async function handleCommand(command) {
         // Opening the camera does not change filter, gain, or exposure settings.
         try {
             await ensureTeleCameraReady();
-            // Read-only SDK probe: ask the Mini for its standard tele camera
-            // parameter list. This is separate from general integer params;
-            // inspect the response to see whether the filter is exposed here.
-            const probeStartedAt = Date.now();
-            try {
-                const sdkParams = await Promise.race([
-                    dwarf.cameraTele.getAllParams(),
-                    new Promise((_, reject) => {
-                        setTimeout(() => reject(new Error("Timed out waiting 4 seconds for command 10036 response.")), 4000);
-                    })
-                ]);
-                report("camera_sdk_all_params", {
-                    elapsedMs: Date.now() - probeStartedAt,
-                    response: sdkParams
-                });
-            } catch (sdkError) {
-                report("camera_sdk_all_params", {
-                    elapsedMs: Date.now() - probeStartedAt,
-                    error: sdkError?.message || String(sdkError)
-                });
-            }
             const response = await fetch(
                 `http://${host}:8082/shootingMode/getParamAndSetting`,
                 {
@@ -359,7 +341,7 @@ async function handleCommand(command) {
             }
 
             report("camera_parameters", {
-                filterValue: general.filterType ?? null,
+                filterValue: currentFilterValue,
                 // The Mini HTTP endpoint's currentValue is the gain value itself,
                 // not an index into values. Keep the catalog separately for writes.
                 gain: Number.isFinite(Number(gain.currentValue)) ? Number(gain.currentValue) : null,
@@ -553,8 +535,16 @@ async function main() {
         if (Number.isFinite(position)) report("focus_position", { position });
     });
     dwarf.onAnyNotification((packet, decoded) => {
-        // Temporary read-only diagnostic: expose decoded notification payloads
-        // to identify whether the Mini broadcasts current camera parameters.
+        const cmd = Number(packet?.cmd);
+        const paramId = String(decoded?.paramId ?? "");
+        if (cmd === 15264 && paramId === FILTER_PARAM_ID) {
+            const value = Number(decoded?.value);
+            if (Number.isInteger(value) && Object.values(FILTER_VALUES).includes(value)) {
+                currentFilterValue = value;
+                report("camera_filter_state", { filterValue: value, source: "mini_notification" });
+            }
+        }
+        // Keep raw notification logging while validating Mini behavior.
         console.log("[DWARF_NOTIFICATION_RAW] " + JSON.stringify({
             cmd: packet?.cmd ?? null,
             moduleId: packet?.moduleId ?? null,
