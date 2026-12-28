@@ -408,6 +408,22 @@ async function handleCommand(command) {
             }
             // ReqSetGain uses the protocol field "index", not "value".
             await dwarf.sendCommand(Command.CAMERA_TELE_SET_GAIN, { index });
+            // Verify against the camera's direct SDK getter rather than
+            // trusting the generic SET acknowledgement or HTTP catalog.
+            const deviceGain = await dwarf.sendCommand(Command.CAMERA_TELE_GET_GAIN);
+            const deviceGainMode = await dwarf.sendCommand(Command.CAMERA_TELE_GET_GAIN_MODE);
+            report("camera_gain_write_verification", {
+                requestedGain: value,
+                requestedIndex: index,
+                deviceGain,
+                deviceGainMode
+            });
+            const returnedGain = Number(deviceGain?.value);
+            if (Number.isFinite(returnedGain) && returnedGain !== index && returnedGain !== value) {
+                throw new Error(
+                    `Mini did not retain requested gain ${value}; direct GET_GAIN returned ${JSON.stringify(deviceGain)}.`
+                );
+            }
         });
     } else if (command.action === "camera_set_exposure") {
         const value = Number(command.value);
