@@ -438,8 +438,10 @@ class MosaicService:
         tile_w = max(2.0, w * TELE_H_FOV / H_FOV)
         tile_h = max(2.0, h * TELE_V_FOV / V_FOV)
 
-        step_x = tile_w * (1.0 - PANORAMA_OVERLAP)
-        step_y = tile_h * (1.0 - PANORAMA_OVERLAP)
+        overlap_percent = max(10, min(70, int(self.settings.mosaic_overlap_percent)))
+        overlap = overlap_percent / 100.0
+        step_x = tile_w * (1.0 - overlap)
+        step_y = tile_h * (1.0 - overlap)
 
         def centers(lo, hi, tile, step):
             extent = max(1.0, hi - lo)
