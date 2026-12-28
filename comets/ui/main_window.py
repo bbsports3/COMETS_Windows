@@ -139,6 +139,9 @@ class MainWindow(QMainWindow):
         self.services.telescope.battery_changed.connect(
             self.status_strip.set_battery
         )
+        self.services.telescope.camera_filter_changed.connect(
+            self.status_strip.set_filter
+        )
 
         self.setStyleSheet(
             "QMainWindow,QWidget{background:#101722;color:#E8EEF7;"
