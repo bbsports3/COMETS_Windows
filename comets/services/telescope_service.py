@@ -18,6 +18,7 @@ class TelescopeService(QObject):
     photo_capture_failed = Signal(str)
     camera_command_result = Signal(str, bool, str)
     camera_parameters_changed = Signal(object)
+    camera_filter_changed = Signal(object)
     focus_position_changed = Signal(int)
 
     DIRECTIONS = {
@@ -409,6 +410,9 @@ class TelescopeService(QObject):
 
         elif event == "camera_parameters":
             self.camera_parameters_changed.emit(message)
+
+        elif event == "camera_filter_state":
+            self.camera_filter_changed.emit(message.get("filterValue"))
 
         elif event == "camera_command_result":
             self.camera_command_result.emit(
