@@ -294,11 +294,21 @@ async function handleCommand(command) {
             // Read-only SDK probe: ask the Mini for its standard tele camera
             // parameter list. This is separate from general integer params;
             // inspect the response to see whether the filter is exposed here.
+            const probeStartedAt = Date.now();
             try {
-                const sdkParams = await dwarf.cameraTele.getAllParams();
-                report("camera_sdk_all_params", { response: sdkParams });
+                const sdkParams = await Promise.race([
+                    dwarf.cameraTele.getAllParams(),
+                    new Promise((_, reject) => {
+                        setTimeout(() => reject(new Error("Timed out waiting 4 seconds for command 10036 response.")), 4000);
+                    })
+                ]);
+                report("camera_sdk_all_params", {
+                    elapsedMs: Date.now() - probeStartedAt,
+                    response: sdkParams
+                });
             } catch (sdkError) {
                 report("camera_sdk_all_params", {
+                    elapsedMs: Date.now() - probeStartedAt,
                     error: sdkError?.message || String(sdkError)
                 });
             }
