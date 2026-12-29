@@ -544,12 +544,6 @@ async function main() {
                 report("camera_filter_state", { filterValue: value, source: "mini_notification" });
             }
         }
-        // Keep raw notification logging while validating Mini behavior.
-        console.log("[DWARF_NOTIFICATION_RAW] " + JSON.stringify({
-            cmd: packet?.cmd ?? null,
-            moduleId: packet?.moduleId ?? null,
-            decoded
-        }));
     });
     batteryUnsubscribe = dwarf.on(Command.NOTIFY_ELE, (packet, decoded) => {
         const rawLevel = decoded?.percentage ?? decoded?.level;
