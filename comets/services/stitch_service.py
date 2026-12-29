@@ -12,7 +12,6 @@ class StitchService:
         self.progress_callback = None
 
     def _progress(self, message):
-        print(f"PANORAMA: {message}", flush=True)
         if self.progress_callback:
             self.progress_callback(message)
 
