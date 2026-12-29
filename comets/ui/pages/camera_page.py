@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QScrollArea,
     QSizePolicy,
-    QPlainTextEdit,
 )
 
 from comets.config.settings import AppSettings, save_settings
@@ -39,7 +38,6 @@ class CameraPage(QWidget):
         self.camera = camera
         self.autofocus = AutofocusService(telescope, camera, self)
         self._tele_image = None
-        self._autofocus_log_active = False
         self._focus_hold_direction = None
         self._focus_hold_timer = QTimer(self)
         self._focus_hold_timer.setSingleShot(True)
@@ -289,29 +287,11 @@ class CameraPage(QWidget):
         self.operation_status.setWordWrap(True)
         layout.addWidget(self.operation_status)
 
-        # Keep diagnostics at the bottom; they are mainly for troubleshooting.
-        diagnostics_group = QGroupBox("AUTOFOCUS DIAGNOSTICS")
-        diagnostics_layout = QVBoxLayout(diagnostics_group)
-        self.autofocus_log = QPlainTextEdit()
-        self.autofocus_log.setReadOnly(True)
-        self.autofocus_log.setPlaceholderText(
-            "Autofocus measurements will appear here and remain available after the run."
-        )
-        self.autofocus_log.setMaximumBlockCount(500)
-        self.autofocus_log.setMinimumHeight(110)
-        self.autofocus_log.setMaximumHeight(180)
-        diagnostics_layout.addWidget(self.autofocus_log)
-        self.copy_autofocus_log_button = QPushButton("COPY AUTOFOCUS LOG")
-        self.copy_autofocus_log_button.clicked.connect(self._copy_autofocus_log)
-        diagnostics_layout.addWidget(self.copy_autofocus_log_button)
-        layout.addWidget(diagnostics_group)
-
         self.telescope.status_changed.connect(self._on_connection_status)
         self.telescope.camera_command_result.connect(self._on_camera_command_result)
         self.telescope.camera_parameters_changed.connect(self._on_camera_parameters)
         self.telescope.focus_position_changed.connect(self._on_focus_position)
         self.autofocus.status_changed.connect(self._on_autofocus_status)
-        self.autofocus.finished.connect(self._on_autofocus_finished)
         self.autofocus.running_changed.connect(self._on_autofocus_running_changed)
         self.camera.tele_frame_ready.connect(self.show_tele_frame)
         self._on_connection_status(self.telescope.status())
@@ -467,26 +447,10 @@ class CameraPage(QWidget):
             return
         if not self._connected():
             return
-        self.autofocus_log.clear()
-        self._autofocus_log_active = True
-        self.autofocus_log.appendPlainText("Autofocus run started.")
-        if not self.autofocus.start():
-            self._autofocus_log_active = False
+        self.autofocus.start()
 
     def _on_autofocus_status(self, message: str):
         self.operation_status.setText(message)
-        if self._autofocus_log_active:
-            self.autofocus_log.appendPlainText(message)
-
-    def _on_autofocus_finished(self, message: str):
-        if self._autofocus_log_active:
-            self.autofocus_log.appendPlainText(f"Run finished: {message}")
-        self._autofocus_log_active = False
-
-    def _copy_autofocus_log(self):
-        from PySide6.QtWidgets import QApplication
-        QApplication.clipboard().setText(self.autofocus_log.toPlainText())
-        self.operation_status.setText("Autofocus diagnostic log copied to clipboard.")
 
     def _save_tracking_preference(self, enabled: bool):
         self.settings.target_selection_magnification_enabled = bool(enabled)
