@@ -342,8 +342,9 @@ class TelescopeService(QObject):
         try:
             message = json.loads(line)
         except json.JSONDecodeError:
-            print(line, flush=True)
-            self.log_message.emit(line)
+            # Ignore routine SDK chatter; retain actionable error messages.
+            if any(token in line.lower() for token in ('error', 'failed', 'exception')):
+                self.log_message.emit(line)
             return
 
         event = message.get("event")
@@ -358,7 +359,6 @@ class TelescopeService(QObject):
                     "TELEPHOTO SDK INITIALIZATION: FAILED"
                     + (f" — {detail}" if detail else "")
                 )
-            print(output, flush=True)
             self.log_message.emit(output)
 
         elif event == "connecting":
@@ -450,8 +450,10 @@ class TelescopeService(QObject):
         message = data.decode("utf-8", errors="replace").strip()
 
         if message:
-            print(message, flush=True)
-            self.log_message.emit(message)
+            # Suppress routine SDK command/response tracing during movement.
+            lowered = message.lower()
+            if any(token in lowered for token in ('error', 'failed', 'exception', 'warning')):
+                self.log_message.emit(message)
 
     def _on_process_error(self, error) -> None:
         if error == QProcess.ProcessError.FailedToStart:
