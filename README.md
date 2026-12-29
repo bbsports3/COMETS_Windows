@@ -331,29 +331,29 @@ The following screenshots show the current Windows interface. Network addresses 
 
 ### HOME — connection and navigation
 
-![COMETS Home page](docs/screenshots/home.webp)
+![COMETS Home page](home.webp)
 
 ### TRACK — live cameras, movement and recording
 
-![COMETS Track page](docs/screenshots/track.webp)
+![COMETS Track page](track.webp)
 
 ### MOSAIC — selection grid and tile coverage
 
-![COMETS Mosaic planning page](docs/screenshots/mosaic.webp)
+![COMETS Mosaic planning page](mosaic.webp)
 
 This example shows a planned 10 × 11 grid (110 tiles) and a successful coverage check. The telephoto field-of-view is outlined in cyan.
 
 ### CAMERA — focus and camera parameters
 
-![COMETS Camera focus and camera parameters](docs/screenshots/camera-focus.webp)
+![COMETS Camera focus and camera parameters](camera-focus.webp)
 
 ### CAMERA — calibration, tracking and mosaic preferences
 
-![COMETS Camera calibration and preferences](docs/screenshots/camera-settings.webp)
+![COMETS Camera calibration and preferences](camera-settings.webp)
 
 ### SETTINGS — network configuration
 
-![COMETS network settings](docs/screenshots/settings.webp)
+![COMETS network settings](settings.webp)
 
 A separate screenshot of a completed stitched panorama will be added when one is available. Avoid publishing screenshots that expose Wi-Fi passwords, private network addresses, serial numbers or other personal information.
 
