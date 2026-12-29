@@ -327,14 +327,35 @@ Tests do not replace real DWARF Mini testing. Camera streams, SDK communication,
 
 ## Screenshots
 
-Screenshots should show the current application, not mockups or an older build. The repository does not currently contain application screenshots, so real captures still need to be added for:
-- HOME and connection status.
-- TRACK with both camera feeds, joystick and tracking controls.
-- MOSAIC with a selected tile grid and the completed panorama preview.
-- CAMERA showing the telephoto preview and its settings sections.
-- SETTINGS showing the network fields.
+The following screenshots show the current Windows interface. Network addresses have been obscured before publication.
 
-Once captured, place the images in `docs/screenshots/` and embed them here. Avoid including Wi-Fi passwords, personal network details, serial numbers or other private information in screenshots.
+### HOME — connection and navigation
+
+![COMETS Home page](docs/screenshots/home.webp)
+
+### TRACK — live cameras, movement and recording
+
+![COMETS Track page](docs/screenshots/track.webp)
+
+### MOSAIC — selection grid and tile coverage
+
+![COMETS Mosaic planning page](docs/screenshots/mosaic.webp)
+
+This example shows a planned 10 × 11 grid (110 tiles) and a successful coverage check. The telephoto field-of-view is outlined in cyan.
+
+### CAMERA — focus and camera parameters
+
+![COMETS Camera focus and camera parameters](docs/screenshots/camera-focus.webp)
+
+### CAMERA — calibration, tracking and mosaic preferences
+
+![COMETS Camera calibration and preferences](docs/screenshots/camera-settings.webp)
+
+### SETTINGS — network configuration
+
+![COMETS network settings](docs/screenshots/settings.webp)
+
+A separate screenshot of a completed stitched panorama will be added when one is available. Avoid publishing screenshots that expose Wi-Fi passwords, private network addresses, serial numbers or other personal information.
 
 ## Support and contributions
 
